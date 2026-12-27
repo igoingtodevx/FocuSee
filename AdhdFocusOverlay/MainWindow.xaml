@@ -1,0 +1,255 @@
+<Window x:Class="AdhdFocusOverlay.MainWindow"
+        xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        xmlns:d="http://schemas.microsoft.com/expression/blend/2008"
+        xmlns:mc="http://schemas.openxmlformats.org/markup-compatibility/2006"
+        mc:Ignorable="d"
+        Title="FocuSee"
+        Width="350"
+        Height="220"
+        MinWidth="320"
+        MinHeight="205"
+        MaxWidth="900"
+        MaxHeight="600"
+        WindowStyle="None"
+        AllowsTransparency="True"
+        Background="Transparent"
+        Topmost="True"
+        ShowInTaskbar="False"
+        ResizeMode="CanResizeWithGrip"
+        SizeToContent="Manual"
+        Loaded="Window_Loaded"
+        Closing="Window_Closing"
+        SizeChanged="Window_SizeChanged">
+    <Window.Resources>
+        <Style x:Key="FlatButtonStyle" TargetType="Button">
+            <Setter Property="Background" Value="#1C1C1C" />
+            <Setter Property="Foreground" Value="#F5F5F5" />
+            <Setter Property="BorderBrush" Value="#3A3A3A" />
+            <Setter Property="BorderThickness" Value="1" />
+            <Setter Property="Padding" Value="8,4" />
+            <Setter Property="FontSize" Value="11" />
+            <Setter Property="Cursor" Value="Hand" />
+            <Setter Property="Template">
+                <Setter.Value>
+                    <ControlTemplate TargetType="Button">
+                        <Border Background="{TemplateBinding Background}"
+                                BorderBrush="{TemplateBinding BorderBrush}"
+                                BorderThickness="{TemplateBinding BorderThickness}"
+                                CornerRadius="4"
+                                Padding="{TemplateBinding Padding}">
+                            <ContentPresenter HorizontalAlignment="Center" VerticalAlignment="Center" />
+                        </Border>
+                    </ControlTemplate>
+                </Setter.Value>
+            </Setter>
+            <Style.Triggers>
+                <Trigger Property="IsMouseOver" Value="True">
+                    <Setter Property="Background" Value="#2A2A2A" />
+                    <Setter Property="BorderBrush" Value="#606060" />
+                </Trigger>
+                <Trigger Property="IsPressed" Value="True">
+                    <Setter Property="Background" Value="#101010" />
+                </Trigger>
+            </Style.Triggers>
+        </Style>
+
+        <Style x:Key="IconButtonStyle" TargetType="Button" BasedOn="{StaticResource FlatButtonStyle}">
+            <Setter Property="Width" Value="24" />
+            <Setter Property="Height" Value="24" />
+            <Setter Property="Padding" Value="0" />
+            <Setter Property="FontSize" Value="14" />
+            <Setter Property="Background" Value="Transparent" />
+            <Setter Property="BorderBrush" Value="Transparent" />
+        </Style>
+
+        <Style TargetType="ContextMenu">
+            <Setter Property="Background" Value="#1B1B1B" />
+            <Setter Property="Foreground" Value="#F5F5F5" />
+            <Setter Property="BorderBrush" Value="#4A4A4A" />
+            <Setter Property="BorderThickness" Value="1" />
+            <Setter Property="FontSize" Value="12" />
+        </Style>
+
+        <Style TargetType="MenuItem">
+            <Setter Property="Foreground" Value="#F5F5F5" />
+            <Setter Property="Padding" Value="8,5" />
+        </Style>
+    </Window.Resources>
+
+    <Border x:Name="MainContainer"
+            Margin="10"
+            Padding="14,10"
+            Background="#BF161616"
+            BorderBrush="#4DFFFFFF"
+            BorderThickness="1"
+            CornerRadius="10"
+            MouseDown="MainContainer_MouseDown">
+        <Grid>
+            <Grid.RowDefinitions>
+                <RowDefinition Height="Auto" />
+                <RowDefinition Height="Auto" />
+                <RowDefinition Height="Auto" />
+                <RowDefinition Height="Auto" />
+                <RowDefinition Height="Auto" />
+            </Grid.RowDefinitions>
+
+            <Grid Grid.Row="0" Margin="0,0,0,8">
+                <Grid.ColumnDefinitions>
+                    <ColumnDefinition Width="*" />
+                    <ColumnDefinition Width="Auto" />
+                    <ColumnDefinition Width="Auto" />
+                    <ColumnDefinition Width="Auto" />
+                </Grid.ColumnDefinitions>
+
+                <StackPanel Grid.Column="0" Orientation="Horizontal" VerticalAlignment="Center">
+                    <Ellipse x:Name="ModeIndicatorDot" Width="7" Height="7" Fill="#8FAF9A" Margin="0,0,6,0" />
+                    <TextBlock x:Name="ModeLabel" Text="Bearbeitungsmodus" Foreground="#D4D4D4" FontSize="10" VerticalAlignment="Center" />
+                </StackPanel>
+
+                <Button x:Name="OptionsBtn"
+                        Grid.Column="1"
+                        Content="⋯"
+                        ToolTip="FocuSee Einstellungen"
+                        Style="{StaticResource IconButtonStyle}"
+                        Click="OptionsButton_Click">
+                    <Button.ContextMenu>
+                        <ContextMenu x:Name="OptionsContextMenu">
+                            <MenuItem Header="Darstellung">
+                                <MenuItem Header="Ruhig" Tag="Quiet" Click="VisualPresetMenuItem_Click" />
+                                <MenuItem Header="Klar" Tag="Clear" Click="VisualPresetMenuItem_Click" />
+                                <MenuItem Header="Lesbar" Tag="Readable" Click="VisualPresetMenuItem_Click" />
+                            </MenuItem>
+                            <MenuItem Header="Position">
+                                <MenuItem Header="Oben links" Tag="TopLeft" Click="PositionMenuItem_Click" />
+                                <MenuItem Header="Oben rechts" Tag="TopRight" Click="PositionMenuItem_Click" />
+                                <MenuItem Header="Unten links" Tag="BottomLeft" Click="PositionMenuItem_Click" />
+                                <MenuItem Header="Unten rechts" Tag="BottomRight" Click="PositionMenuItem_Click" />
+                            </MenuItem>
+                            <MenuItem x:Name="RecentTasksMenu" Header="Letzte Aufgaben" SubmenuOpened="RecentTasksMenu_SubmenuOpened" />
+                            <MenuItem Header="Pausen-Shortcut">
+                                <MenuItem x:Name="PausePMenuItem" Header="Ctrl+Shift+P" Tag="Ctrl+Shift+P" IsCheckable="True" Click="PauseHotkeyMenuItem_Click" />
+                                <MenuItem x:Name="PauseRMenuItem" Header="Ctrl+Shift+R" Tag="Ctrl+Shift+R" IsCheckable="True" Click="PauseHotkeyMenuItem_Click" />
+                                <MenuItem x:Name="PauseF3MenuItem" Header="F3" Tag="F3" IsCheckable="True" Click="PauseHotkeyMenuItem_Click" />
+                            </MenuItem>
+                            <Separator />
+                            <MenuItem x:Name="SoundMenuItem" Header="Sound bei Ende" IsCheckable="True" Click="SoundMenuItem_Click" />
+                        </ContextMenu>
+                    </Button.ContextMenu>
+                </Button>
+
+                <TextBlock Grid.Column="2" Text="FocuSee" Foreground="#9A9A9A" FontSize="10" VerticalAlignment="Center" Margin="8,0,2,0" />
+
+                <Button x:Name="CloseBtn"
+                        Grid.Column="3"
+                        Content="×"
+                        ToolTip="Schließen"
+                        Style="{StaticResource IconButtonStyle}"
+                        Click="CloseButton_Click" />
+            </Grid>
+
+            <Grid Grid.Row="1" Margin="0,0,0,8">
+                <TextBox x:Name="TaskInput"
+                         Text="Präsentation fertigstellen"
+                         Foreground="#F1F1F1"
+                         Background="Transparent"
+                         BorderThickness="0"
+                         FontSize="15"
+                         FontWeight="SemiBold"
+                         Padding="0"
+                         TextChanged="TaskInput_TextChanged"
+                         PreviewKeyDown="TaskInput_PreviewKeyDown"
+                         ToolTip="Aufgabe für diese Fokus-Session" />
+                <TextBlock x:Name="TaskDisplay"
+                           Text="Präsentation fertigstellen"
+                           Foreground="#F1F1F1"
+                           FontSize="15"
+                           FontWeight="SemiBold"
+                           TextTrimming="CharacterEllipsis"
+                           Visibility="Collapsed" />
+            </Grid>
+
+            <Grid Grid.Row="2" Margin="0,0,0,7">
+                <Grid.ColumnDefinitions>
+                    <ColumnDefinition Width="*" />
+                    <ColumnDefinition Width="Auto" />
+                </Grid.ColumnDefinitions>
+
+                <TextBlock x:Name="TimerDisplay"
+                           Grid.Column="0"
+                           Text="25:00"
+                           Foreground="#F5F5F5"
+                           FontFamily="Consolas"
+                           FontSize="27"
+                           FontWeight="SemiBold"
+                           VerticalAlignment="Center"
+                           MouseWheel="TimerDisplay_MouseWheel"
+                           MouseDown="TimerDisplay_MouseDown" />
+
+                <StackPanel x:Name="TimerControls" Grid.Column="1" Orientation="Horizontal" VerticalAlignment="Center">
+                    <Button x:Name="StartPauseBtn" Content="Start Focus" MinWidth="75" Margin="0,0,5,0" Style="{StaticResource FlatButtonStyle}" Click="StartPauseBtn_Click" />
+                    <Button x:Name="ResetBtn" Content="Reset" MinWidth="48" Margin="0,0,5,0" Style="{StaticResource FlatButtonStyle}" Click="ResetBtn_Click" />
+                    <Button Content="−20" MinWidth="36" Margin="0,0,3,0" Style="{StaticResource FlatButtonStyle}" Click="Minus20_Click" />
+                    <Button x:Name="DurationButton" Content="25 min" MinWidth="50" Margin="0,0,3,0" Style="{StaticResource FlatButtonStyle}" Click="DurationButton_Click">
+                        <Button.ContextMenu>
+                            <ContextMenu x:Name="DurationContextMenu">
+                                <MenuItem Header="25 min" Tag="25" Click="PresetMenuItem_Click" />
+                                <MenuItem Header="50 min" Tag="50" Click="PresetMenuItem_Click" />
+                                <MenuItem Header="90 min" Tag="90" Click="PresetMenuItem_Click" />
+                                <Separator />
+                                <MenuItem Header="Eigene Dauer …" Click="CustomMinutesMenuItem_Click" />
+                            </ContextMenu>
+                        </Button.ContextMenu>
+                    </Button>
+                    <Button Content="+20" MinWidth="36" Style="{StaticResource FlatButtonStyle}" Click="Plus20_Click" />
+                </StackPanel>
+            </Grid>
+
+            <ProgressBar x:Name="TimerProgressBar"
+                         Grid.Row="3"
+                         Height="3"
+                         Minimum="0"
+                         Maximum="1"
+                         Value="1"
+                         Foreground="#90A996"
+                         Background="#3A3A3A"
+                         BorderThickness="0"
+                         Margin="0,0,0,7" />
+
+            <Grid Grid.Row="4">
+                <Grid.ColumnDefinitions>
+                    <ColumnDefinition Width="*" />
+                    <ColumnDefinition Width="Auto" />
+                </Grid.ColumnDefinitions>
+
+                <TextBlock x:Name="ShortcutHint"
+                           Grid.Column="0"
+                           Text="F2 / Ctrl+Shift+Space zum Fokussieren"
+                           Foreground="#8D8D8D"
+                           FontSize="9"
+                           VerticalAlignment="Center"
+                           TextTrimming="CharacterEllipsis" />
+
+                <Button x:Name="ToggleModeBtn"
+                        Grid.Column="1"
+                        Content="Fokus"
+                        MinWidth="52"
+                        Style="{StaticResource FlatButtonStyle}"
+                        Click="ToggleModeBtn_Click" />
+            </Grid>
+
+            <Thumb x:Name="ResizeGrip"
+                   Grid.Row="0"
+                   Grid.RowSpan="5"
+                   Width="14"
+                   Height="14"
+                   HorizontalAlignment="Right"
+                   VerticalAlignment="Bottom"
+                   Margin="0,0,1,1"
+                   Cursor="SizeNWSE"
+                   Background="Transparent"
+                   DragDelta="ResizeGrip_DragDelta"
+                   DragCompleted="ResizeGrip_DragCompleted" />
+        </Grid>
+    </Border>
+</Window>

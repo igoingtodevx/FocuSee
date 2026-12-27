@@ -1,0 +1,3 @@
+@echo off
+echo Starte FocuSee im Entwicklungsmodus...
+dotnet run --project AdhdFocusOverlay/AdhdFocusOverlay.csproj
