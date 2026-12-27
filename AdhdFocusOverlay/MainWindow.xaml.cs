@@ -121,11 +121,9 @@ public partial class MainWindow : Window
         var parsed = PlanParser.Parse(text, _settings.BreakMinutes);
         if (parsed.Tasks.Count == 0 && !text.Contains("->") && !text.Contains('→')
             && !text.Trim().Contains('\n') && !text.Trim().Contains('\r')) return false;
-        bool direct = parsed.CanStart && !HasActiveSingle;
         PlanInput.Text = text;
         BreakInput.Text = _settings.BreakMinutes.ToString();
-        if (direct) StartPlan();
-        else ShowPage(Page.Plan);
+        ShowPage(Page.Plan);
         return true;
     }
 
@@ -296,7 +294,7 @@ public partial class MainWindow : Window
                 : !_pauseRegistered ? "Pausen-Tastenkürzel belegt"
                 : done ? "Erledigt"
                 : inPlan || _singleStarted ? $"{_settings.PauseHotkey.Replace("Ctrl+Shift+", "Strg+Umschalt+")}   Pause / Weiter"
-                : $"Strg+V   Plan starten   ·   {(_settings.BreakMinutes == 0 ? "ohne Pausen" : _settings.BreakMinutes + " min Pause")}";
+                : $"Strg+V   Plan einfügen   ·   {(_settings.BreakMinutes == 0 ? "ohne Pausen" : _settings.BreakMinutes + " min Pause")}";
         }
         if (inPlan)
         {
