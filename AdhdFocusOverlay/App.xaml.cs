@@ -21,6 +21,8 @@ namespace AdhdFocusOverlay
 
             if (!createdNew)
             {
+                _mutex.Dispose();
+                _mutex = null;
                 // Wenn bereits eine Instanz läuft, sofort beenden
                 MessageBox.Show("FocuSee läuft bereits im Hintergrund.\nDrücke [Ctrl + Shift + Space] oder [F2] zum Umschalten.",
                                 "FocuSee", MessageBoxButton.OK, MessageBoxImage.Information);

@@ -1,949 +1,360 @@
 using System;
-using System.Collections.Generic;
-using System.Diagnostics;
-using System.IO;
 using System.Linq;
 using System.Media;
-using System.Text.Json;
 using System.Windows;
 using System.Windows.Controls;
-using System.Windows.Controls.Primitives;
 using System.Windows.Input;
 using System.Windows.Interop;
 using System.Windows.Media;
 using System.Windows.Threading;
 
-namespace AdhdFocusOverlay
+namespace AdhdFocusOverlay;
+
+public partial class MainWindow : Window
 {
-    public partial class MainWindow : Window
+    private enum Page { Timer, Plan, Queue }
+    private Page _page;
+    private readonly DispatcherTimer _timer = new() { Interval = TimeSpan.FromMilliseconds(200) };
+    private FocusSession _session = null!;
+    private Plan? _draft;
+    private bool _readingImage;
+    private bool _singleStarted;
+    private bool HasActiveSingle => _page != Page.Queue && _singleStarted && !_session.Finished;
+
+    public MainWindow()
     {
-        private const int HOTKEY_ID_MAIN = 9001;
-        private const int HOTKEY_ID_F2 = 9002;
-        private const int HOTKEY_ID_PAUSE = 9003;
-        private const int MaxRecentTasks = 5;
+        InitializeComponent();
+        LoadSettings();
+        _timer.Tick += Timer_Tick;
+    }
 
-        private const string DefaultPauseHotkey = "Ctrl+Shift+P";
-        private IntPtr _hwnd = IntPtr.Zero;
-        private HwndSource? _hwndSource;
-        private readonly DispatcherTimer _timer;
-        private readonly Stopwatch _stopwatch;
+    private void Window_Loaded(object sender, RoutedEventArgs e)
+    {
+        _hwnd = new WindowInteropHelper(this).Handle;
+        _hwndSource = HwndSource.FromHwnd(_hwnd);
+        _hwndSource?.AddHook(HwndHook);
+        RegisterGlobalHotkeys();
+        RestoreWindowBounds();
+        TaskInput.Text = _settings.CurrentTask;
+        BreakInput.Text = _settings.BreakMinutes.ToString();
+        _session = NewSingle();
+        _windowLoaded = true;
+        ApplyVisualPreset();
+        UpdatePauseHotkeyMenuState();
+        SoundMenuItem.IsChecked = _settings.SoundOnFinish;
+        ShowPage(Page.Timer);
+        if (_settings.StartInFocusMode) SetMode(true);
+    }
 
-        private TimeSpan _totalDuration = TimeSpan.FromMinutes(25);
-        private TimeSpan _sessionRemainingAtStart = TimeSpan.FromMinutes(25);
-        private TimeSpan _remainingTime = TimeSpan.FromMinutes(25);
-        private bool _isRunning;
-        private bool _isFocusMode;
-        private bool _sessionCompleted;
-        private bool _windowLoaded;
-        private bool _isClamping;
+    private FocusSession NewSingle() => new([new FocusTask(TaskInput.Text, _settings.TargetSeconds / 60)]);
 
-        private AppSettings _settings = new();
-
-        public MainWindow()
+    private void ShowPage(Page page)
+    {
+        _page = page;
+        Single.Visibility = VisibleIf(page == Page.Timer);
+        Planner.Visibility = VisibleIf(page == Page.Plan);
+        Queue.Visibility = PhaseLabel.Visibility = VisibleIf(page == Page.Queue);
+        Tabs.Visibility = VisibleIf(page != Page.Queue);
+        TimerTab.Background = page == Page.Timer ? BrushFromHex("#34414C") : Brushes.Transparent;
+        PlanTab.Background = page == Page.Plan ? BrushFromHex("#34414C") : Brushes.Transparent;
+        RecentTasksMenu.IsEnabled = page == Page.Timer;
+        if (page == Page.Plan) UpdateDraft();
+        Render();
+        ResizeForMode();
+        if (page == Page.Timer)
         {
-            InitializeComponent();
-
-            _timer = new DispatcherTimer(DispatcherPriority.Render)
-            {
-                Interval = TimeSpan.FromMilliseconds(200)
-            };
-            _timer.Tick += Timer_Tick;
-            _stopwatch = new Stopwatch();
-
-            LoadSettings();
+            TaskInput.Focus();
+            TaskInput.SelectAll();
         }
+        else if (page == Page.Plan)
+            PlanInput.Focus();
+    }
 
-        private void Window_Loaded(object sender, RoutedEventArgs e)
+    private static Visibility VisibleIf(bool show) => show ? Visibility.Visible : Visibility.Collapsed;
+
+    private void TimerTab_Click(object sender, RoutedEventArgs e) => ShowPage(Page.Timer);
+    private void PlanTab_Click(object sender, RoutedEventArgs e) => ShowPage(Page.Plan);
+    private void Break_Click(object sender, RoutedEventArgs e) => BreakInput.Text = (string)((Button)sender).Tag;
+
+    private void PlanChanged(object sender, TextChangedEventArgs e)
+    {
+        if (_windowLoaded) UpdateDraft();
+    }
+
+    private void UpdateDraft()
+    {
+        bool validBreak = int.TryParse(BreakInput.Text, out int minutes) && minutes is >= 0 and <= PlanParser.MaxMinutes;
+        if (validBreak) _settings.BreakMinutes = minutes;
+        _draft = validBreak && PlanInput.Text.Length <= PlanParser.MaxLength
+            ? PlanParser.Parse(PlanInput.Text, minutes) : null;
+        Placeholder.Visibility = VisibleIf(PlanInput.Text.Length == 0);
+        PlanStart.IsEnabled = !_readingImage && _draft?.CanStart == true;
+        var count = _draft?.Tasks.Count ?? 0;
+        var total = _draft?.TotalMinutes ?? 0;
+        string time = total < 60 ? $"{total} min" : $"{total / 60} h {total % 60:00} min";
+        Summary.Text = count == 0 ? "" : $"{count} {(count == 1 ? "Aufgabe" : "Aufgaben")}  ·  {time}";
+        Notes.Foreground = (Brush)FindResource(_draft?.NeedsReview != false ? "Gold" : "Muted");
+        Notes.Text = _readingImage ? "Windows liest den Screenshot …"
+            : !validBreak ? "Bitte 0 bis 720 Minuten Pause eingeben."
+            : _draft == null ? "Der Plan ist zu lang. Bitte in kürzere Listen teilen."
+            : _draft.Notes.Count > 0 ? string.Join("  ·  ", _draft.Notes)
+            : "Für eine andere Pause dazwischen „Pause → 3 min“ einfügen.";
+        Notes.ToolTip = Notes.Text;
+        if (_page == Page.Plan)
+            Hint.Text = HasActiveSingle ? "Planstart ersetzt den Einzeltimer" : "Strg+Enter   Start";
+    }
+
+    private void TaskInput_Pasting(object sender, DataObjectPastingEventArgs e)
+    {
+        if (e.SourceDataObject.GetData(DataFormats.UnicodeText) is string text && TryPastePlan(text))
+            e.CancelCommand();
+    }
+
+    private bool TryPastePlan(string text)
+    {
+        if (string.IsNullOrWhiteSpace(text)) return false;
+        if (text.Length > PlanParser.MaxLength)
         {
-            _hwnd = new WindowInteropHelper(this).Handle;
-            _hwndSource = HwndSource.FromHwnd(_hwnd);
-            _hwndSource?.AddHook(HwndHook);
-
-            RegisterGlobalHotkeys();
-            RestoreWindowBounds();
-
-            TaskInput.Text = string.IsNullOrWhiteSpace(_settings.CurrentTask)
-                ? "Aufgabe fokussieren..."
-                : _settings.CurrentTask;
-            TaskDisplay.Text = TaskInput.Text;
-
-            _totalDuration = TimeSpan.FromSeconds(_settings.TargetSeconds > 0 ? _settings.TargetSeconds : 1500);
-            _remainingTime = _totalDuration;
-            _sessionRemainingAtStart = _totalDuration;
-
-            UpdateTimerDisplay();
-            UpdateDurationButton();
-            UpdatePauseHotkeyMenuState();
-            SoundMenuItem.IsChecked = _settings.SoundOnFinish;
-
-            _windowLoaded = true;
-            SetMode(_settings.StartInFocusMode);
+            MessageBox.Show(this, "Der Plan ist zu lang. Bitte in kürzere Listen teilen.", "FocuSee");
+            return true;
         }
-
-        private void RegisterGlobalHotkeys()
-        {
-            // Bestehende globale Shortcuts bleiben kompatibel: Ctrl+Shift+Space und F2.
-            Win32Interop.RegisterHotKey(
-                _hwnd,
-                HOTKEY_ID_MAIN,
-                Win32Interop.MOD_CONTROL | Win32Interop.MOD_SHIFT | Win32Interop.MOD_NOREPEAT,
-                Win32Interop.VK_SPACE);
-
-            Win32Interop.RegisterHotKey(
-                _hwnd,
-                HOTKEY_ID_F2,
-                Win32Interop.MOD_NONE | Win32Interop.MOD_NOREPEAT,
-                Win32Interop.VK_F2);
-
-            RegisterPauseHotkey();
-        }
-
-        private void RegisterPauseHotkey()
-        {
-            if (_hwnd == IntPtr.Zero)
-            {
-                return;
-            }
-
-            Win32Interop.UnregisterHotKey(_hwnd, HOTKEY_ID_PAUSE);
-
-            if (!TryGetHotkey(_settings.PauseHotkey, out var modifiers, out var virtualKey))
-            {
-                _settings.PauseHotkey = DefaultPauseHotkey;
-                TryGetHotkey(_settings.PauseHotkey, out modifiers, out virtualKey);
-            }
-
-            Win32Interop.RegisterHotKey(
-                _hwnd,
-                HOTKEY_ID_PAUSE,
-                modifiers,
-                virtualKey);
-        }
-
-        private static bool TryGetHotkey(string? binding, out uint modifiers, out uint virtualKey)
-        {
-            modifiers = Win32Interop.MOD_NOREPEAT;
-            virtualKey = Win32Interop.VK_P;
-
-            switch (binding)
-            {
-                case "Ctrl+Shift+P":
-                    modifiers |= Win32Interop.MOD_CONTROL | Win32Interop.MOD_SHIFT;
-                    virtualKey = Win32Interop.VK_P;
-                    return true;
-                case "Ctrl+Shift+R":
-                    modifiers |= Win32Interop.MOD_CONTROL | Win32Interop.MOD_SHIFT;
-                    virtualKey = Win32Interop.VK_R;
-                    return true;
-                case "F3":
-                    virtualKey = Win32Interop.VK_F3;
-                    return true;
-                default:
-                    return false;
-            }
-        }
-
-        private void RestoreWindowBounds()
-        {
-            if (_settings.WindowWidth >= MinWidth && _settings.WindowWidth <= MaxWidth)
-            {
-                Width = _settings.WindowWidth;
-            }
-
-            if (_settings.WindowHeight >= MinHeight && _settings.WindowHeight <= MaxHeight)
-            {
-                Height = _settings.WindowHeight;
-            }
-
-            var workArea = SystemParameters.WorkArea;
-            if (_settings.WindowLeft >= workArea.Left - Width && _settings.WindowLeft <= workArea.Right)
-            {
-                Left = _settings.WindowLeft;
-            }
-            else
-            {
-                Left = Math.Max(workArea.Left + 24, workArea.Right - Width - 24);
-            }
-
-            if (_settings.WindowTop >= workArea.Top - Height && _settings.WindowTop <= workArea.Bottom)
-            {
-                Top = _settings.WindowTop;
-            }
-            else
-            {
-                Top = workArea.Top + 40;
-            }
-
-            ClampWindowToWorkArea();
-        }
-
-        private IntPtr HwndHook(IntPtr hwnd, int msg, IntPtr wParam, IntPtr lParam, ref bool handled)
-        {
-            if (msg != Win32Interop.WM_HOTKEY)
-            {
-                return IntPtr.Zero;
-            }
-
-            var hotkeyId = wParam.ToInt32();
-            if (hotkeyId == HOTKEY_ID_MAIN || hotkeyId == HOTKEY_ID_F2)
-            {
-                ToggleMode();
-                handled = true;
-            }
-            else if (hotkeyId == HOTKEY_ID_PAUSE)
-            {
-                TogglePause();
-                handled = true;
-            }
-
-            return IntPtr.Zero;
-        }
-
-        private void ToggleMode()
-        {
-            SetMode(!_isFocusMode);
-        }
-
-        private void SetMode(bool focusMode)
-        {
-            _isFocusMode = focusMode;
-
-            if (_isFocusMode)
-            {
-                TaskDisplay.Text = string.IsNullOrWhiteSpace(TaskInput.Text) ? "Keine Aufgabe" : TaskInput.Text;
-                TaskInput.Visibility = Visibility.Collapsed;
-                TaskDisplay.Visibility = Visibility.Visible;
-
-                TimerControls.Visibility = Visibility.Collapsed;
-                ToggleModeBtn.Visibility = Visibility.Collapsed;
-                OptionsBtn.Visibility = Visibility.Collapsed;
-                CloseBtn.Visibility = Visibility.Collapsed;
-                ResizeGrip.Visibility = Visibility.Collapsed;
-
-                if (_hwnd != IntPtr.Zero)
-                {
-                    Win32Interop.EnableClickThrough(_hwnd);
-                    Win32Interop.SetWindowPos(
-                        _hwnd,
-                        Win32Interop.HWND_TOPMOST,
-                        0,
-                        0,
-                        0,
-                        0,
-                        Win32Interop.SWP_NOMOVE | Win32Interop.SWP_NOSIZE | Win32Interop.SWP_NOACTIVATE);
-                }
-            }
-            else
-            {
-                if (_hwnd != IntPtr.Zero)
-                {
-                    Win32Interop.DisableClickThrough(_hwnd);
-                }
-
-                TaskDisplay.Visibility = Visibility.Collapsed;
-                TaskInput.Visibility = Visibility.Visible;
-                TimerControls.Visibility = Visibility.Visible;
-                ToggleModeBtn.Visibility = Visibility.Visible;
-                OptionsBtn.Visibility = Visibility.Visible;
-                CloseBtn.Visibility = Visibility.Visible;
-                ResizeGrip.Visibility = Visibility.Visible;
-
-                TaskInput.Focus();
-                TaskInput.SelectAll();
-            }
-
-            UpdateModePresentation();
-            ApplyVisualPreset();
-        }
-
-        private void UpdateModePresentation()
-        {
-            if (_isFocusMode)
-            {
-                if (_sessionCompleted)
-                {
-                    ModeIndicatorDot.Fill = BrushFromHex("#8FAF9A");
-                    ModeLabel.Text = "Erledigt";
-                    ShortcutHint.Text = "Zeit vorbei · F2 zum Bearbeiten";
-                }
-                else if (_isRunning)
-                {
-                    ModeIndicatorDot.Fill = BrushFromHex("#10B981");
-                    ModeLabel.Text = "Fokus (klick-durchlässig)";
-                    ShortcutHint.Text = $"F2 / Ctrl+Shift+Space zum Bearbeiten · Pause: {_settings.PauseHotkey}";
-                }
-                else
-                {
-                    ModeIndicatorDot.Fill = BrushFromHex("#F59E0B");
-                    ModeLabel.Text = "Fokus (pausiert)";
-                    ShortcutHint.Text = $"Pausiert · Resume: {_settings.PauseHotkey} · F2 zum Bearbeiten";
-                }
-
-                return;
-            }
-
-            ModeIndicatorDot.Fill = BrushFromHex(_sessionCompleted ? "#8FAF9A" : "#F59E0B");
-            ModeLabel.Text = _sessionCompleted
-                ? "Bearbeitungsmodus · erledigt"
-                : _isRunning ? "Bearbeitungsmodus · läuft" : "Bearbeitungsmodus (aktiv)";
-            ShortcutHint.Text = $"Enter / Start Focus · F2 / Ctrl+Shift+Space zum Fokussieren · Pause: {_settings.PauseHotkey}";
-            ToggleModeBtn.Content = "Fokus";
-
-            if (_sessionCompleted)
-            {
-                StartPauseBtn.Content = "Restart";
-            }
-            else
-            {
-                StartPauseBtn.Content = _isRunning ? "Pause" : (_remainingTime < _totalDuration ? "Weiter" : "Start Focus");
-            }
-        }
-
-        private void ApplyVisualPreset()
-        {
-            var preset = NormalizeVisualPreset(_settings.VisualPreset);
-            _settings.VisualPreset = preset;
-
-            var isFocus = _isFocusMode;
-            var backgroundAlpha = preset switch
-            {
-                "Quiet" => isFocus ? (byte)20 : (byte)42,
-                "Readable" => isFocus ? (byte)68 : (byte)112,
-                _ => isFocus ? (byte)38 : (byte)75
-            };
-            var borderAlpha = preset switch
-            {
-                "Quiet" => isFocus ? (byte)28 : (byte)45,
-                "Readable" => isFocus ? (byte)105 : (byte)145,
-                _ => isFocus ? (byte)55 : (byte)78
-            };
-
-            MainContainer.Background = new SolidColorBrush(Color.FromArgb(backgroundAlpha, 18, 18, 18));
-            MainContainer.BorderBrush = new SolidColorBrush(Color.FromArgb(borderAlpha, 255, 255, 255));
-            TimerDisplay.FontSize = preset switch
-            {
-                "Quiet" => 24,
-                "Readable" => 31,
-                _ => 27
-            };
-            TaskInput.FontSize = preset == "Readable" ? 16 : 15;
-            TaskDisplay.FontSize = preset == "Readable" ? 16 : 15;
-            TimerProgressBar.Height = preset == "Readable" ? 4 : 3;
-        }
-
-        private static string NormalizeVisualPreset(string? preset)
-        {
-            return preset switch
-            {
-                "Quiet" => "Quiet",
-                "Readable" => "Readable",
-                _ => "Clear"
-            };
-        }
-
-        private void Timer_Tick(object? sender, EventArgs e)
-        {
-            if (!_isRunning)
-            {
-                return;
-            }
-
-            var currentRemaining = _sessionRemainingAtStart - _stopwatch.Elapsed;
-            if (currentRemaining <= TimeSpan.Zero)
-            {
-                _stopwatch.Stop();
-                _timer.Stop();
-                _isRunning = false;
-                _remainingTime = TimeSpan.Zero;
-                _sessionCompleted = true;
-
-                if (_settings.SoundOnFinish)
-                {
-                    SystemSounds.Asterisk.Play();
-                }
-
-                UpdateTimerDisplay();
-                UpdateModePresentation();
-                return;
-            }
-
-            _remainingTime = currentRemaining;
-            UpdateTimerDisplay();
-        }
-
-        private void UpdateTimerDisplay()
-        {
-            if (_remainingTime < TimeSpan.Zero)
-            {
-                _remainingTime = TimeSpan.Zero;
-            }
-
-            if (_remainingTime.TotalHours >= 1)
-            {
-                TimerDisplay.Text = string.Format(
-                    "{0:D2}:{1:D2}:{2:D2}",
-                    (int)_remainingTime.TotalHours,
-                    _remainingTime.Minutes,
-                    _remainingTime.Seconds);
-            }
-            else
-            {
-                TimerDisplay.Text = string.Format(
-                    "{0:D2}:{1:D2}",
-                    (int)_remainingTime.TotalMinutes,
-                    _remainingTime.Seconds);
-            }
-
-            TimerProgressBar.Maximum = Math.Max(1, _totalDuration.TotalSeconds);
-            TimerProgressBar.Value = Math.Max(0, Math.Min(_remainingTime.TotalSeconds, TimerProgressBar.Maximum));
-        }
-
-        private void StartPauseBtn_Click(object sender, RoutedEventArgs e)
-        {
-            if (_isRunning)
-            {
-                PauseTimer();
-                return;
-            }
-
-            if (_sessionCompleted || _remainingTime <= TimeSpan.Zero)
-            {
-                ResetSession();
-            }
-
-            RememberCurrentTask();
-            ResumeTimer();
-            SetMode(true);
-        }
-
-        private void ResumeTimer()
-        {
-            if (_remainingTime <= TimeSpan.Zero)
-            {
-                _remainingTime = _totalDuration;
-            }
-
-            _sessionRemainingAtStart = _remainingTime;
-            _stopwatch.Restart();
-            _timer.Start();
-            _isRunning = true;
-            _sessionCompleted = false;
-            UpdateModePresentation();
-        }
-
-        private void PauseTimer()
-        {
-            _stopwatch.Stop();
-            _timer.Stop();
-            _isRunning = false;
-            UpdateModePresentation();
-        }
-
-        private void TogglePause()
-        {
-            if (_sessionCompleted)
-            {
-                return;
-            }
-
-            if (_isRunning)
-            {
-                PauseTimer();
-            }
-            else if (_remainingTime > TimeSpan.Zero)
-            {
-                ResumeTimer();
-            }
-        }
-
-        private void ResetSession()
-        {
-            _stopwatch.Reset();
-            _timer.Stop();
-            _isRunning = false;
-            _sessionCompleted = false;
-            _remainingTime = _totalDuration;
-            _sessionRemainingAtStart = _totalDuration;
-            UpdateTimerDisplay();
-            UpdateModePresentation();
-        }
-
-        private void ResetBtn_Click(object sender, RoutedEventArgs e)
-        {
-            ResetSession();
-        }
-
-        public void SetTargetDuration(TimeSpan duration)
-        {
-            if (duration.TotalMinutes < 1)
-            {
-                duration = TimeSpan.FromMinutes(1);
-            }
-
-            if (duration.TotalHours > 12)
-            {
-                duration = TimeSpan.FromHours(12);
-            }
-
-            _totalDuration = duration;
-            _settings.TargetSeconds = (int)_totalDuration.TotalSeconds;
-            _sessionCompleted = false;
-
-            _remainingTime = _totalDuration;
-            _sessionRemainingAtStart = _totalDuration;
-            if (_isRunning)
-            {
-                _stopwatch.Restart();
-            }
-
-            UpdateTimerDisplay();
-            UpdateDurationButton();
-            UpdateModePresentation();
-            SaveSettings();
-        }
-
-        public void AdjustTargetDuration(int deltaMinutes)
-        {
-            var currentMinutes = (int)Math.Round(_totalDuration.TotalMinutes);
-            var newMinutes = Math.Clamp(currentMinutes + deltaMinutes, 1, 720);
-            SetTargetDuration(TimeSpan.FromMinutes(newMinutes));
-        }
-
-        private void UpdateDurationButton()
-        {
-            if (DurationButton != null)
-            {
-                DurationButton.Content = $"{(int)Math.Round(_totalDuration.TotalMinutes)} min";
-            }
-        }
-
-        private void Minus20_Click(object sender, RoutedEventArgs e)
-        {
-            AdjustTargetDuration(-20);
-        }
-
-        private void Plus20_Click(object sender, RoutedEventArgs e)
-        {
-            AdjustTargetDuration(20);
-        }
-
-        private void DurationButton_Click(object sender, RoutedEventArgs e)
-        {
-            if (DurationContextMenu == null)
-            {
-                return;
-            }
-
-            DurationContextMenu.PlacementTarget = DurationButton;
-            DurationContextMenu.Placement = PlacementMode.Bottom;
-            DurationContextMenu.IsOpen = true;
-        }
-
-        private void PresetMenuItem_Click(object sender, RoutedEventArgs e)
-        {
-            if (sender is MenuItem item && int.TryParse(item.Tag?.ToString(), out var minutes))
-            {
-                SetTargetDuration(TimeSpan.FromMinutes(minutes));
-            }
-        }
-
-        private void CustomMinutesMenuItem_Click(object sender, RoutedEventArgs e)
+        var parsed = PlanParser.Parse(text, _settings.BreakMinutes);
+        if (parsed.Tasks.Count == 0 && !text.Contains("->") && !text.Contains('→')
+            && !text.Trim().Contains('\n') && !text.Trim().Contains('\r')) return false;
+        bool direct = parsed.CanStart && !HasActiveSingle;
+        PlanInput.Text = text;
+        BreakInput.Text = _settings.BreakMinutes.ToString();
+        if (direct) StartPlan();
+        else ShowPage(Page.Plan);
+        return true;
+    }
+
+    private async void Window_KeyDown(object sender, KeyEventArgs e)
+    {
+        if (_isFocusMode || !_windowLoaded || _readingImage) return;
+        bool control = Keyboard.Modifiers == ModifierKeys.Control;
+        if (control && e.Key == Key.V && _page != Page.Queue && !BreakInput.IsKeyboardFocused)
         {
             try
             {
-                var currentMinutes = (int)Math.Round(_totalDuration.TotalMinutes);
-                var input = Microsoft.VisualBasic.Interaction.InputBox(
-                    "Gib die gewünschte Fokus-Dauer in Minuten ein:",
-                    "Fokus-Zeit einstellen",
-                    currentMinutes.ToString());
-
-                if (int.TryParse(input, out var minutes) && minutes is >= 1 and <= 720)
+                if (Clipboard.ContainsText())
                 {
-                    SetTargetDuration(TimeSpan.FromMinutes(minutes));
+                    if (_page == Page.Timer) e.Handled = TryPastePlan(Clipboard.GetText());
+                    return;
                 }
+                if (!Clipboard.ContainsImage() || Clipboard.GetImage() is not { } image) return;
+                e.Handled = true;
+                _readingImage = true;
+                ShowPage(Page.Plan);
+                Tabs.IsEnabled = PlanInput.IsEnabled = false;
+                string result = await ScreenshotReader.ReadAsync(image);
+                if (string.IsNullOrWhiteSpace(result) || result.Length > PlanParser.MaxLength)
+                    throw new InvalidOperationException();
+                PlanInput.Text = result;
             }
-            catch
+            catch (Exception)
             {
-                // Eine abgebrochene Eingabe soll den Fokus-Flow nicht stören.
-            }
-        }
-
-        private void TimerDisplay_MouseWheel(object sender, MouseWheelEventArgs e)
-        {
-            if (_isFocusMode)
-            {
-                return;
-            }
-
-            var delta = Keyboard.Modifiers.HasFlag(ModifierKeys.Control) || Keyboard.Modifiers.HasFlag(ModifierKeys.Shift) ? 5 : 1;
-            AdjustTargetDuration(e.Delta > 0 ? delta : -delta);
-        }
-
-        private void TimerDisplay_MouseDown(object sender, MouseButtonEventArgs e)
-        {
-            if (!_isFocusMode && e.LeftButton == MouseButtonState.Pressed)
-            {
-                DurationButton_Click(sender, e);
-            }
-        }
-
-        private void MainContainer_MouseDown(object sender, MouseButtonEventArgs e)
-        {
-            if (_isFocusMode || e.ChangedButton != MouseButton.Left || IsInsideInteractiveControl(e.OriginalSource as DependencyObject))
-            {
-                return;
-            }
-
-            try
-            {
-                DragMove();
-            }
-            catch (InvalidOperationException)
-            {
-                // DragMove can be interrupted by a mode switch; ignore that single click.
-            }
-        }
-
-        private static bool IsInsideInteractiveControl(DependencyObject? source)
-        {
-            var current = source;
-            while (current != null)
-            {
-                if (current is Button || current is TextBox || current is Thumb || current is ContextMenu)
-                {
-                    return true;
-                }
-
-                try
-                {
-                    current = VisualTreeHelper.GetParent(current);
-                }
-                catch
-                {
-                    return false;
-                }
-            }
-
-            return false;
-        }
-
-        private void ResizeGrip_DragDelta(object sender, DragDeltaEventArgs e)
-        {
-            if (_isFocusMode)
-            {
-                return;
-            }
-
-            Width = Math.Clamp(Width + e.HorizontalChange, MinWidth, MaxWidth);
-            Height = Math.Clamp(Height + e.VerticalChange, MinHeight, MaxHeight);
-        }
-
-        private void ResizeGrip_DragCompleted(object sender, DragCompletedEventArgs e)
-        {
-            ClampWindowToWorkArea();
-            SaveSettings();
-        }
-
-        private void ToggleModeBtn_Click(object sender, RoutedEventArgs e)
-        {
-            RememberCurrentTask();
-            SetMode(true);
-        }
-
-        private void TaskInput_TextChanged(object sender, TextChangedEventArgs e)
-        {
-            if (_settings != null)
-            {
-                _settings.CurrentTask = TaskInput.Text;
-            }
-        }
-
-        private void TaskInput_PreviewKeyDown(object sender, KeyEventArgs e)
-        {
-            if (e.Key != Key.Enter)
-            {
-                return;
-            }
-
-            e.Handled = true;
-            RememberCurrentTask();
-            if (!_isRunning)
-            {
-                ResumeTimer();
-            }
-
-            SetMode(true);
-        }
-
-        private void OptionsButton_Click(object sender, RoutedEventArgs e)
-        {
-            UpdatePauseHotkeyMenuState();
-            SoundMenuItem.IsChecked = _settings.SoundOnFinish;
-            OptionsContextMenu.PlacementTarget = OptionsBtn;
-            OptionsContextMenu.Placement = PlacementMode.Bottom;
-            OptionsContextMenu.IsOpen = true;
-        }
-
-        private void VisualPresetMenuItem_Click(object sender, RoutedEventArgs e)
-        {
-            if (sender is not MenuItem item || item.Tag is not string preset)
-            {
-                return;
-            }
-
-            _settings.VisualPreset = NormalizeVisualPreset(preset);
-            ApplyVisualPreset();
-            SaveSettings();
-        }
-
-        private void PositionMenuItem_Click(object sender, RoutedEventArgs e)
-        {
-            if (sender is not MenuItem item || item.Tag is not string position)
-            {
-                return;
-            }
-
-            var workArea = SystemParameters.WorkArea;
-            const double margin = 24;
-            var right = workArea.Right - Width - margin;
-            var bottom = workArea.Bottom - Height - margin;
-
-            Left = position switch
-            {
-                "TopLeft" => workArea.Left + margin,
-                "BottomLeft" => workArea.Left + margin,
-                "BottomRight" => right,
-                _ => right
-            };
-            Top = position switch
-            {
-                "TopLeft" => workArea.Top + margin,
-                "TopRight" => workArea.Top + margin,
-                "BottomLeft" => bottom,
-                _ => bottom
-            };
-
-            ClampWindowToWorkArea();
-            SaveSettings();
-        }
-
-        private void RecentTasksMenu_SubmenuOpened(object sender, RoutedEventArgs e)
-        {
-            RecentTasksMenu.Items.Clear();
-            var recentTasks = (_settings.RecentTasks ?? new List<string>())
-                .Where(task => !string.IsNullOrWhiteSpace(task))
-                .Take(MaxRecentTasks)
-                .ToList();
-
-            if (recentTasks.Count == 0)
-            {
-                RecentTasksMenu.Items.Add(new MenuItem
-                {
-                    Header = "Noch keine Aufgaben",
-                    IsEnabled = false
-                });
-                return;
-            }
-
-            foreach (var task in recentTasks)
-            {
-                var item = new MenuItem
-                {
-                    Header = task,
-                    Tag = task,
-                    ToolTip = task
-                };
-                item.Click += RecentTaskMenuItem_Click;
-                RecentTasksMenu.Items.Add(item);
-            }
-        }
-
-        private void RecentTaskMenuItem_Click(object? sender, RoutedEventArgs e)
-        {
-            if (sender is not MenuItem item || item.Tag is not string task)
-            {
-                return;
-            }
-
-            TaskInput.Text = task;
-            TaskDisplay.Text = task;
-            RememberCurrentTask();
-        }
-
-        private void PauseHotkeyMenuItem_Click(object sender, RoutedEventArgs e)
-        {
-            if (sender is not MenuItem item || item.Tag is not string binding || !TryGetHotkey(binding, out _, out _))
-            {
-                return;
-            }
-
-            _settings.PauseHotkey = binding;
-            RegisterPauseHotkey();
-            UpdatePauseHotkeyMenuState();
-            UpdateModePresentation();
-            SaveSettings();
-        }
-
-        private void UpdatePauseHotkeyMenuState()
-        {
-            PausePMenuItem.IsChecked = _settings.PauseHotkey == "Ctrl+Shift+P";
-            PauseRMenuItem.IsChecked = _settings.PauseHotkey == "Ctrl+Shift+R";
-            PauseF3MenuItem.IsChecked = _settings.PauseHotkey == "F3";
-        }
-
-        private void SoundMenuItem_Click(object sender, RoutedEventArgs e)
-        {
-            _settings.SoundOnFinish = SoundMenuItem.IsChecked;
-            SaveSettings();
-        }
-
-        private void RememberCurrentTask()
-        {
-            var task = TaskInput.Text?.Trim();
-            if (string.IsNullOrWhiteSpace(task))
-            {
-                return;
-            }
-
-            _settings.CurrentTask = task;
-            _settings.RecentTasks ??= new List<string>();
-            _settings.RecentTasks.RemoveAll(existing => string.Equals(existing, task, StringComparison.OrdinalIgnoreCase));
-            _settings.RecentTasks.Insert(0, task);
-            if (_settings.RecentTasks.Count > MaxRecentTasks)
-            {
-                _settings.RecentTasks.RemoveRange(MaxRecentTasks, _settings.RecentTasks.Count - MaxRecentTasks);
-            }
-
-            SaveSettings();
-        }
-
-        private void LoadSettings()
-        {
-            try
-            {
-                var path = GetSettingsPath();
-                if (File.Exists(path))
-                {
-                    var json = File.ReadAllText(path);
-                    _settings = JsonSerializer.Deserialize<AppSettings>(json) ?? new AppSettings();
-                }
-            }
-            catch
-            {
-                _settings = new AppSettings();
-            }
-
-            if (_settings.TargetSeconds <= 0)
-            {
-                _settings.TargetSeconds = 1500;
-            }
-
-            if (_settings.WindowWidth < 320 || _settings.WindowWidth > 900)
-            {
-                _settings.WindowWidth = 350;
-            }
-
-            if (_settings.WindowHeight < 205 || _settings.WindowHeight > 600)
-            {
-                _settings.WindowHeight = 220;
-            }
-
-            _settings.VisualPreset = NormalizeVisualPreset(_settings.VisualPreset);
-            if (!TryGetHotkey(_settings.PauseHotkey, out _, out _))
-            {
-                _settings.PauseHotkey = DefaultPauseHotkey;
-            }
-
-            _settings.RecentTasks ??= new List<string>();
-            _settings.RecentTasks = _settings.RecentTasks
-                .Where(task => !string.IsNullOrWhiteSpace(task))
-                .Select(task => task.Trim())
-                .Distinct(StringComparer.OrdinalIgnoreCase)
-                .Take(MaxRecentTasks)
-                .ToList();
-        }
-
-        private void SaveSettings()
-        {
-            try
-            {
-                _settings.WindowLeft = Left;
-                _settings.WindowTop = Top;
-                _settings.WindowWidth = Width;
-                _settings.WindowHeight = Height;
-                _settings.CurrentTask = TaskInput?.Text ?? _settings.CurrentTask;
-                _settings.TargetSeconds = (int)_totalDuration.TotalSeconds;
-
-                var path = GetSettingsPath();
-                var directory = Path.GetDirectoryName(path);
-                if (!string.IsNullOrEmpty(directory))
-                {
-                    Directory.CreateDirectory(directory);
-                }
-
-                var json = JsonSerializer.Serialize(_settings, new JsonSerializerOptions { WriteIndented = true });
-                File.WriteAllText(path, json);
-            }
-            catch
-            {
-                // Ein schreibgeschütztes Settings-Verzeichnis darf die App nicht blockieren.
-            }
-        }
-
-        private static string GetSettingsPath()
-        {
-            var appData = Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData);
-            return Path.Combine(appData, "AdhdFocusOverlay", "settings.json");
-        }
-
-        private void ClampWindowToWorkArea()
-        {
-            if (!_windowLoaded || _isClamping)
-            {
-                return;
-            }
-
-            _isClamping = true;
-            try
-            {
-                var workArea = SystemParameters.WorkArea;
-                Left = Math.Clamp(Left, workArea.Left + 2, Math.Max(workArea.Left + 2, workArea.Right - Width - 2));
-                Top = Math.Clamp(Top, workArea.Top + 2, Math.Max(workArea.Top + 2, workArea.Bottom - Height - 2));
+                MessageBox.Show(this, "Der Inhalt konnte nicht gelesen werden. Bitte den Plan als Text einfügen. Für Screenshots muss Windows-Texterkennung verfügbar sein.", "FocuSee");
             }
             finally
             {
-                _isClamping = false;
+                if (_readingImage)
+                {
+                    _readingImage = false;
+                    Tabs.IsEnabled = PlanInput.IsEnabled = true;
+                    UpdateDraft();
+                    PlanInput.Focus();
+                }
             }
         }
-
-        private void Window_SizeChanged(object sender, SizeChangedEventArgs e)
+        else if (e.Key == Key.Enter && _page == Page.Plan && control)
         {
-            if (_windowLoaded)
-            {
-                ClampWindowToWorkArea();
-            }
+            e.Handled = true;
+            StartPlan();
         }
-
-        private static SolidColorBrush BrushFromHex(string hex)
+        else if (e.Key == Key.Enter && _page == Page.Timer && TaskInput.IsKeyboardFocused)
         {
-            return new SolidColorBrush((Color)ColorConverter.ConvertFromString(hex));
+            e.Handled = true;
+            if (!_session.Running) BeginOrResume();
+            else SetMode(true);
         }
-
-        private void CloseButton_Click(object sender, RoutedEventArgs e)
+        else if (e.Key == Key.Escape && _page == Page.Plan)
         {
-            Close();
+            e.Handled = true;
+            ShowPage(Page.Timer);
         }
+    }
 
-        private void Window_Closing(object? sender, System.ComponentModel.CancelEventArgs e)
+    private void PlanStart_Click(object sender, RoutedEventArgs e) => StartPlan();
+
+    private void StartPlan()
+    {
+        UpdateDraft();
+        if (_draft?.CanStart != true || _readingImage) return;
+        if (HasActiveSingle && MessageBox.Show(this, "Einzeltimer beenden und den Plan starten?", "FocuSee",
+                MessageBoxButton.YesNo, MessageBoxImage.Question) != MessageBoxResult.Yes) return;
+        _singleStarted = false;
+        _session = new FocusSession(_draft.Tasks);
+        ShowPage(Page.Queue);
+        BeginOrResume();
+    }
+
+    private void BeginOrResume()
+    {
+        if (_session.Finished) _session.Reset();
+        if (_page == Page.Timer)
         {
-            if (_hwnd != IntPtr.Zero)
-            {
-                Win32Interop.UnregisterHotKey(_hwnd, HOTKEY_ID_MAIN);
-                Win32Interop.UnregisterHotKey(_hwnd, HOTKEY_ID_F2);
-                Win32Interop.UnregisterHotKey(_hwnd, HOTKEY_ID_PAUSE);
-            }
-
-            SaveSettings();
+            _singleStarted = true;
+            RememberCurrentTask();
         }
+        _session.Start();
+        _timer.Start();
+        Render();
+        SetMode(true);
+    }
+
+    private void StartPauseBtn_Click(object sender, RoutedEventArgs e)
+    {
+        if (_session.Running) TogglePause();
+        else BeginOrResume();
+    }
+
+    private void TogglePause()
+    {
+        if (_session.Finished || _readingImage || (_page == Page.Plan && !_singleStarted)) return;
+        if (_session.Running)
+        {
+            _session.Pause();
+            _timer.Stop();
+        }
+        else
+        {
+            if (_page == Page.Timer) _singleStarted = true;
+            _session.Start();
+            _timer.Start();
+        }
+        Render();
+    }
+
+    private void Skip_Click(object sender, RoutedEventArgs e)
+    {
+        _session.Skip();
+        Render();
+    }
+
+    private void ResetBtn_Click(object sender, RoutedEventArgs e)
+    {
+        if (_page == Page.Queue && !_session.Finished && MessageBox.Show(this,
+                "Laufenden Plan beenden? Der Text bleibt zum Bearbeiten erhalten.", "FocuSee",
+                MessageBoxButton.YesNo, MessageBoxImage.Question) != MessageBoxResult.Yes) return;
+        _timer.Stop();
+        _singleStarted = false;
+        _session = NewSingle();
+        ShowPage(_page == Page.Queue ? Page.Plan : Page.Timer);
+    }
+
+    private void SetTargetDuration(TimeSpan duration)
+    {
+        var running = _session.Running;
+        _settings.TargetSeconds = Math.Clamp((int)duration.TotalMinutes, 1, PlanParser.MaxMinutes) * 60;
+        _session = NewSingle();
+        _singleStarted = running;
+        if (running) _session.Start();
+        Render();
+        SaveSettings();
+    }
+
+    private void AdjustTargetDuration(int delta) =>
+        SetTargetDuration(TimeSpan.FromMinutes(_settings.TargetSeconds / 60 + delta));
+
+    private void Timer_Tick(object? sender, EventArgs e)
+    {
+        if (_session.Tick())
+        {
+            Render();
+            if (_isFocusMode) ResizeForMode();
+            if (_settings.SoundOnFinish) SystemSounds.Asterisk.Play();
+        }
+        else UpdateReadout();
+    }
+
+    private void Render()
+    {
+        if (_session.Finished) _timer.Stop();
+        var inPlan = _page == Page.Queue;
+        var done = _session.Finished;
+        string button = done ? "Neustart" : _session.Running ? "Pause" : inPlan || _singleStarted ? "Weiter" : "Start";
+        SingleStart.Content = QueueStart.Content = button;
+        FocusButton.Visibility = VisibleIf(_page != Page.Plan);
+        FocusButton.Content = _f2Registered ? "F2   Overlay" : "Overlay";
+        FocusButton.IsEnabled = _f2Registered || _spaceRegistered;
+        if (_page == Page.Plan) UpdateDraft();
+        else
+        {
+            Hint.Text = !_f2Registered && !_spaceRegistered ? "Overlay-Tastenkürzel belegt"
+                : !_f2Registered ? "Strg+Shift+Leertaste   Zurück"
+                : !_pauseRegistered ? "Pausen-Tastenkürzel belegt"
+                : done ? "Erledigt"
+                : inPlan || _singleStarted ? $"{_settings.PauseHotkey.Replace("Ctrl+Shift+", "Strg+Umschalt+")}   Pause / Weiter"
+                : $"Strg+V   Plan starten   ·   {(_settings.BreakMinutes == 0 ? "ohne Pausen" : _settings.BreakMinutes + " min Pause")}";
+        }
+        if (inPlan)
+        {
+            string phase = done ? "Fertig" : !_session.Running ? "Pausiert" : _session.IsBreak ? "Pause" : "Aufgabe";
+            PhaseLabel.Text = $"{phase}   {_session.DisplayIndex + 1} / {_session.Tasks.Count}";
+            PhaseLabel.Foreground = ActiveBrush;
+            QueueTime.Foreground = ActiveBrush;
+            SkipBtn.Visibility = VisibleIf(!done && _session.Index < _session.Tasks.Count - 1);
+            SkipBtn.Content = _session.IsBreak ? "Pause beenden" : "Überspringen";
+            EditPlan.Content = done ? "Zum Plan" : "Plan ändern";
+            QueueNotes.Text = _draft == null ? "" : string.Join("  ·  ", _draft.Notes);
+            QueueNotes.ToolTip = QueueNotes.Text;
+            RenderQueue();
+        }
+        UpdateHud();
+        UpdateReadout();
+    }
+
+    private Brush ActiveBrush => (Brush)FindResource(!_session.Finished && (_session.IsBreak || !_session.Running) ? "Gold" : "Mint");
+
+    private void RenderQueue()
+    {
+        QueueList.Children.Clear();
+        int current = 0;
+        for (int i = 0; i < _session.Tasks.Count; i++)
+        {
+            var task = _session.Tasks[i];
+            bool now = i == _session.Index;
+            AddRow(task.Title, task.Minutes, now && !_session.IsBreak, i < _session.Index || now && _session.IsBreak);
+            if (task.BreakAfter > 0) AddRow("Pause", task.BreakAfter, now && _session.IsBreak, i < _session.Index);
+        }
+        QueueScroll.ScrollToVerticalOffset(Math.Max(0, current * 30 - 30));
+
+        void AddRow(string title, int minutes, bool active, bool past)
+        {
+            var color = active ? ActiveBrush : past ? BrushFromHex("#82909D") : (Brush)FindResource("Muted");
+            var row = new DockPanel { Height = 30, LastChildFill = true, ToolTip = title };
+            var time = new TextBlock { Text = $"{minutes} min", Foreground = color, Margin = new Thickness(12, 0, 5, 0),
+                VerticalAlignment = VerticalAlignment.Center, FontSize = 12 };
+            DockPanel.SetDock(time, Dock.Right);
+            row.Children.Add(time);
+            row.Children.Add(new TextBlock { Text = title, TextTrimming = TextTrimming.CharacterEllipsis,
+                VerticalAlignment = VerticalAlignment.Center, Foreground = color, Margin = new Thickness(5, 0, 0, 0),
+                FontWeight = active ? FontWeights.SemiBold : FontWeights.Normal });
+            if (active) current = QueueList.Children.Count;
+            QueueList.Children.Add(row);
+        }
+    }
+
+    private void UpdateReadout()
+    {
+        string readout = _session.Readout;
+        DurationButton.Content = QueueTime.Text = readout;
+        HudTime.Text = _session.Finished ? "Fertig" : readout;
+        if (!_isFocusMode || _session.Finished) return;
+        double angle = 2 * Math.PI * Math.Clamp(_session.Fraction, 0.0001, .99999);
+        var end = new Point(8 + 7 * Math.Sin(angle), 8 - 7 * Math.Cos(angle));
+        var arc = new ArcSegment(end, new Size(7, 7), 0, angle > Math.PI, SweepDirection.Clockwise, true);
+        Arc.Data = new PathGeometry([new PathFigure(new Point(8, 1), [arc], false)]);
     }
 }
