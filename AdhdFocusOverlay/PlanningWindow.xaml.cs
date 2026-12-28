@@ -31,7 +31,7 @@ public partial class PlanningWindow : Window
         _settings.Models ??= new();
         _context = context;
         _client = client ?? PlanningClient.Shared;
-        Height = Math.Min(Height, SystemParameters.WorkArea.Height - 16);
+        MaxHeight = SystemParameters.WorkArea.Height - 16;
         Width = Math.Min(Width, SystemParameters.WorkArea.Width - 16);
         if (context != null)
         {
@@ -80,7 +80,6 @@ public partial class PlanningWindow : Window
     private void ShowStage(Stage stage)
     {
         _stage = stage;
-        Body.ScrollToTop();
         var name = Active.Name;
         Setup.Visibility = stage == Stage.Setup ? Visibility.Visible : Visibility.Collapsed;
         Request.Visibility = ServiceButton.Visibility = stage == Stage.Request ? Visibility.Visible : Visibility.Collapsed;
@@ -198,12 +197,15 @@ public partial class PlanningWindow : Window
 
     private void OnKey(object sender, KeyEventArgs e)
     {
-        if (e.Key != Key.Escape || ProviderPicker.IsDropDownOpen ||
-            FormatPicker.IsDropDownOpen || Model.IsDropDownOpen) return;
-        e.Handled = true;
-        Back_Click(sender, e);
+        if (e.Key == Key.Escape) { e.Handled = true; Close(); }
     }
 
+    private void HeaderDown(object sender, MouseButtonEventArgs e)
+    {
+        if (e.LeftButton == MouseButtonState.Pressed) DragMove();
+    }
+
+    private void Close_Click(object sender, RoutedEventArgs e) => Close();
     private void OnClosedWindow(object? sender, EventArgs e)
     {
         _pending?.Cancel();

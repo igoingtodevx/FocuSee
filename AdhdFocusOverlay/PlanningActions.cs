@@ -56,11 +56,8 @@ public partial class MainWindow
             if (mode != null && _page == Page.Queue && (_session.Finished ||
                 mode == PlanningMode.Simplify && _session.IsBreak)) return;
 
-            var dialog = new PlanningWindow(_settings, mode.HasValue ? CreateContext(mode.Value) : null);
-            // Keep a single taskbar entry while the modal planner is open.
-            Hide();
-            try { dialog.ShowDialog(); }
-            finally { Show(); Activate(); }
+            var dialog = new PlanningWindow(_settings, mode.HasValue ? CreateContext(mode.Value) : null) { Owner = this };
+            dialog.ShowDialog();
             SaveSettings();
             if (dialog.AcceptedText is not { } text) return;
             if (_page == Page.Timer && !string.IsNullOrWhiteSpace(PlanInput.Text) &&

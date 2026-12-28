@@ -14,18 +14,7 @@ public partial class MainWindow
     private bool NearRight => Left + Width / 2 > SystemParameters.WorkArea.Left + SystemParameters.WorkArea.Width / 2;
 
     private void Focus_Click(object sender, RoutedEventArgs e) => SetMode(true);
-    private void Minimize_Click(object sender, RoutedEventArgs e) => WindowState = WindowState.Minimized;
-
-    private void ToggleMode()
-    {
-        if (WindowState == WindowState.Minimized)
-        {
-            WindowState = WindowState.Normal;
-            Activate();
-            return;
-        }
-        SetMode(!_isFocusMode);
-    }
+    private void ToggleMode() => SetMode(!_isFocusMode);
 
     private void SetMode(bool focus)
     {

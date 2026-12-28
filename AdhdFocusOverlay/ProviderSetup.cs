@@ -4,6 +4,7 @@ using System.Linq;
 using System.Threading;
 using System.Windows;
 using System.Windows.Controls;
+using System.Windows.Controls.Primitives;
 using System.Windows.Media;
 
 namespace AdhdFocusOverlay;
@@ -17,13 +18,16 @@ public partial class PlanningWindow
     private Service Active => _selected ?? throw new PlanningException("Bitte zuerst ein Profil einrichten.");
     private string StoredModel => _settings.Models.GetValueOrDefault(Active.Id) ?? Active.DefaultModel;
 
-    private Service?[] _choices = [];
-    private bool _updatingProvider;
-    private static readonly ApiFormat[] Formats = Enum.GetValues<ApiFormat>();
+    private void WindowSizeChanged(object sender, SizeChangedEventArgs e)
+    {
+        if (!IsLoaded || !e.HeightChanged) return;
+        var area = SystemParameters.WorkArea;
+        if (Top + ActualHeight > area.Bottom && Top < area.Bottom && Top >= area.Top)
+            Top = Math.Max(area.Top, area.Bottom - ActualHeight - 8);
+    }
 
     private void LoadProviders()
     {
-        FormatPicker.ItemsSource = Formats.Select(FormatLabel).ToArray();
         _settings.ApiProfiles ??= [];
         foreach (var profile in _settings.ApiProfiles)
         {
@@ -58,21 +62,7 @@ public partial class PlanningWindow
             tabs[i].Background = new SolidColorBrush(active ? Color.FromRgb(37, 76, 73) : Color.FromRgb(37, 48, 60));
             tabs[i].Foreground = active ? (Brush)FindResource("Mint") : Brushes.WhiteSmoke;
         }
-        var choices = custom ? _profiles.Cast<Service?>().Prepend(null).ToArray()
-            : Service.Presets.Where(p => p.Group == group).ToArray();
-        ProviderLabel.Text = custom ? "Gespeichertes Profil" : local ? "Lokaler Server" : "Anbieter";
-        ProviderLabel.Visibility = ProviderPicker.Visibility = choices.Length > 1 ? Visibility.Visible : Visibility.Collapsed;
-        _updatingProvider = true;
-        try
-        {
-            if (!_choices.SequenceEqual(choices))
-            {
-                _choices = choices;
-                ProviderPicker.ItemsSource = _choices.Select(p => p?.Name ?? "+ Neues Profil").ToArray();
-            }
-            ProviderPicker.SelectedIndex = Array.IndexOf(_choices, service);
-        }
-        finally { _updatingProvider = false; }
+        ProviderPicker.Content = service?.Name ?? "Neues Profil";
         Destination.Text = service?.Endpoint ?? "";
         Destination.Visibility = service == null ? Visibility.Collapsed : Visibility.Visible;
         CustomFields.Visibility = service == null ? Visibility.Visible : Visibility.Collapsed;
@@ -81,19 +71,10 @@ public partial class PlanningWindow
         ProfileName.Clear();
         Address.Clear();
         _format = service?.Format ?? ApiFormat.Chat;
-        FormatPicker.SelectedIndex = Array.IndexOf(Formats, _format);
+        FormatPicker.Content = FormatLabel(_format);
         if (custom && service != null) Destination.Text += "\n" + FormatLabel(_format);
         Secret.Clear();
-        var model = service == null ? "" : StoredModel;
-        string[] suggestions = service?.Id switch
-        {
-            "Claude" => ["claude-opus-4-6", "claude-haiku-4-5"],
-            "OpenAI" => ["gpt-4.1", "gpt-4.1-nano", "gpt-4o-mini"],
-            "OpenRouter" => ["openai/gpt-4.1", "anthropic/claude-sonnet-4.6"],
-            _ when custom => CustomExamples(),
-            _ => []
-        };
-        SetModels(suggestions.Prepend(service?.DefaultModel ?? ""), model);
+        Model.Text = service == null ? "" : StoredModel;
         Feedback.Text = "";
         bool hasKey = false;
         bool available = true;
@@ -108,7 +89,6 @@ public partial class PlanningWindow
             ? "Starte den lokalen Server. „Modelle laden“ fragt seine Modellliste ohne Plantext ab. Eigene Ports kannst du unter „Eigene API“ eintragen."
             : "Windows speichert Keys getrennt je Dienst. Erst „Vorschlag erstellen“ sendet Plandaten. API-Kosten sind möglich.";
         if (custom) StorageNote.Text += " Nur vertrauenswürdige URLs verwenden.";
-        ModelLabel.Text = local ? "Modell-ID" : custom ? "Modell-ID · Beispiele oder eigene Eingabe" : "Modell auswählen oder ID eingeben";
     }
 
     private void SaveProvider()
@@ -147,41 +127,38 @@ public partial class PlanningWindow
         SelectProvider(options.FirstOrDefault(p => p.Id == _settings.PlanningProvider) ?? options.FirstOrDefault());
     }
 
-    private void ProviderChanged(object sender, SelectionChangedEventArgs e)
+    private static void Pick<T>(Button button, IEnumerable<T> options, Func<T, string> label, Action<T> select)
     {
-        int index = ProviderPicker.SelectedIndex;
-        if (!_updatingProvider && index >= 0)
-            SelectProvider(_choices[index]);
-    }
-
-    private void FormatChanged(object sender, SelectionChangedEventArgs e)
-    {
-        if (FormatPicker.SelectedIndex < 0) return;
-        _format = Formats[FormatPicker.SelectedIndex];
-        if (_selected == null) SetModels(CustomExamples(), Model.Text);
-        FormatHint.Text = _format switch
+        var menu = new ContextMenu
         {
-            ApiFormat.Messages => "Für Claude-kompatible Dienste mit /messages.",
-            ApiFormat.Responses => "Für Dienste mit /responses.",
-            ApiFormat.Azure => "Für Azure OpenAI. Als Modell den Bereitstellungsnamen eingeben.",
-            ApiFormat.ModernChat => "Für neuere OpenAI-Modelle mit /chat/completions.",
-            _ => "Üblich für OpenAI-kompatible Server mit /chat/completions."
+            PlacementTarget = button, Placement = PlacementMode.Bottom, MinWidth = button.ActualWidth,
+            Background = new SolidColorBrush(Color.FromRgb(30, 40, 51)),
+            BorderBrush = Brushes.SlateGray, MaxHeight = Math.Min(420, SystemParameters.WorkArea.Height * .65)
         };
+        foreach (var option in options)
+        {
+            var item = new MenuItem { Header = new TextBlock { Text = label(option) }, Padding = new Thickness(10, 5, 10, 5),
+                Foreground = Brushes.WhiteSmoke, Background = menu.Background };
+            item.Click += (_, _) => select(option);
+            menu.Items.Add(item);
+        }
+        menu.IsOpen = true;
     }
 
-    // Examples only. Custom servers decide which IDs they accept.
-    private string[] CustomExamples() => _format switch
+    private void Provider_Click(object sender, RoutedEventArgs e)
     {
-        ApiFormat.Messages => [Service.Claude.DefaultModel, "claude-haiku-4-5"],
-        ApiFormat.Azure => [],
-        _ => [Service.OpenAI.DefaultModel, "gpt-4.1", "gpt-4o-mini"]
-    };
-
-    private void SetModels(IEnumerable<string> options, string current)
-    {
-        Model.ItemsSource = options.Prepend(current).Where(id => !string.IsNullOrWhiteSpace(id)).Distinct().ToArray();
-        Model.Text = current;
+        if (_selected == null || Active.Group == ServiceGroup.Custom)
+            Pick(ProviderPicker, _profiles.Cast<Service?>().Prepend(null), s => s?.Name ?? "+ Neues Profil", SelectProvider);
+        else
+            Pick(ProviderPicker, Service.Presets.Where(p => p.Group == Active.Group), s => s.Name, SelectProvider);
     }
+
+    private void Format_Click(object sender, RoutedEventArgs e) =>
+        Pick(FormatPicker, Enum.GetValues<ApiFormat>(), FormatLabel, value =>
+        {
+            _format = value;
+            FormatPicker.Content = FormatLabel(value);
+        });
 
     private async void LocalModels_Click(object sender, RoutedEventArgs e)
     {
@@ -198,12 +175,7 @@ public partial class PlanningWindow
             cancel.Token.ThrowIfCancellationRequested();
             Feedback.Text = models.Length == 0 ? "Auf diesem Server sind keine Modelle verfügbar." : "";
             Setup.IsEnabled = true;
-            if (models.Length > 0)
-            {
-                SetModels(models, Model.Text);
-                Model.Focus();
-                Model.IsDropDownOpen = true;
-            }
+            if (models.Length > 0) Pick(LocalModels, models, id => id, id => Model.Text = id);
         }
         catch (Exception) { Feedback.Text = "Keine Modellliste erhalten. Server prüfen oder die Modell-ID direkt eintragen."; }
         finally { _pending = null; Next.IsEnabled = Setup.IsEnabled = true; }
