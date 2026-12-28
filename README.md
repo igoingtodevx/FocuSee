@@ -1,15 +1,50 @@
-# FocuSee 1.2.1
+# FocuSee
+
+[Windows x64 herunterladen](https://github.com/igoingtodevx/FocuSee/releases/latest) · [Portfolio](https://sejerlaenner.tech/tools/fococ) · [Neues in 1.3.0](docs/RELEASE_NOTES_1.3.0.md)
 
 FocuSee ist ein portabler Fokus-Timer für Windows 10 ab Version 1809 und Windows 11 (x64). In der schwebenden Zeile bleiben Aufgabe und Restzeit sichtbar. Mausklicks erreichen das Programm darunter.
 
 ## Schnellstart
 
 1. ZIP entpacken und eine laufende ältere FocuSee-Version beenden. Die Programme verwenden dieselben Einstellungen und Tastenkürzel.
-2. FocuSee-1.2.1.exe öffnen. Diese Version hat keine digitale Signatur.
+2. FocuSee-1.3.0.exe öffnen. Diese Version hat keine digitale Signatur.
 3. Im Tab **Timer** eine Aufgabe schreiben und Enter drücken. Für einen ganzen Plan den Text inklusive Zeiten mit **Strg+V** einfügen. FocuSee öffnet den erkannten Plan zur Vorschau. Einfügen startet keinen Timer.
 4. Zeiten prüfen und bei Bedarf Pausen wählen. Den Ablauf mit **Plan starten** oder **Strg+Enter** starten. Danach wechseln Aufgaben und Pausen automatisch.
 
 Ein kopierter Screenshot lässt sich ebenfalls mit Strg+V einfügen. FocuSee versucht die Texterkennung lokal über Windows. Das Ergebnis erscheint immer zuerst zur Kontrolle im Plan. Bei fehlender Windows-Texterkennung oder einem ungeeigneten Bild den Text einfügen. Bild-URLs werden nicht heruntergeladen.
+
+## Optionale KI-Planung
+
+Manuelle Pläne, der Timer und die Windows-Texterkennung funktionieren ohne API-Key.
+
+1. Im Reiter **Plan** ein Ziel eingeben, etwa „Ein kurzes Video über Stadtgärten vorbereiten“. Die Pause zwischen den Aufgaben einstellen.
+2. **Mit KI strukturieren** wählen. Beim ersten Mal den Dienst auswählen, die Modell-ID prüfen und einen eigenen API-Key speichern. Das geht auch unter **… → KI einrichten**.
+3. Energie und Zeitbudget wählen. Ein leeres Budget lässt das Modell schätzen. Ein festes Budget enthält die Pausen. Bei 60 Minuten und vier Schritten mit jeweils fünf Minuten zwischen den Schritten bleiben 45 Minuten Arbeitszeit.
+4. **Vorschlag erstellen** sendet die Anfrage. Den Entwurf bearbeiten, verwerfen oder **In Plan übernehmen** wählen. Auch jetzt läuft noch kein neuer Timer.
+5. Mit **Plan starten** oder **Strg+Enter** beginnen.
+
+![KI-Planung mit 60 Minuten Zeitbudget und bearbeitbarem Beispielvorschlag](docs/images/planning.webp)
+
+| Dienst | Voreingestelltes Modell | API |
+| --- | --- | --- |
+| Claude (Standard) | claude-sonnet-4-6 | [Anthropic Messages](https://platform.claude.com/docs/en/api/messages/create) |
+| OpenAI | gpt-4.1-mini | [Chat Completions](https://developers.openai.com/api/reference/resources/chat/subresources/completions/methods/create) |
+| OpenRouter | openai/gpt-4.1-mini | [Chat Completions](https://openrouter.ai/docs/api/api-reference/chat/send-chat-completion) |
+| NVIDIA NIM | meta/llama-3.3-70b-instruct | [Gehostete NVIDIA-API](https://build.nvidia.com/) |
+
+Die Modell-ID lässt sich pro Anbieter ändern. Das gewählte Textmodell muss die jeweilige API unterstützen und JSON ausgeben können. Eine Anfrage verarbeitet bis zu 12.000 Zeichen und liefert höchstens 32 Schritte. Das optionale Gesamtbudget beträgt 1 bis 1.440 Minuten. Ein unpassender oder unvollständiger Vorschlag wird abgewiesen. Eigene Zeiten im Entwurf kannst du anschließend frei ändern.
+
+### Wenn sich der Plan ändert
+
+- **… → Aufgabe aufteilen** funktioniert im Einzeltimer und bei der aktuellen Aufgabe eines Plans. Zwischen den Teilschritten fügt FocuSee keine zusätzlichen Pausen ein. Die folgenden Aufgaben und ihre Übergänge bleiben lokal erhalten.
+- **… → Rest neu planen** berücksichtigt die offenen Aufgaben. Während einer geplanten Pause beginnt der neue Entwurf mit der nächsten Aufgabe. Die laufende Pause entfällt beim Ersetzen.
+- Während der Bearbeitung ruht die aktive Aufgabenliste. Abbrechen stellt den vorherigen Laufzustand wieder her. Übernehmen ersetzt die Liste durch einen Entwurf. Ein laufender Einzeltimer bleibt bis zur Bestätigung des Planstarts aktiv.
+
+### Daten und Kosten
+
+Die App speichert Keys getrennt in der Windows-Anmeldeinformationsverwaltung unter FocuSee/API. Unter **… → KI einrichten** kannst du den jeweiligen Key ersetzen oder löschen. In den Einstellungen stehen nur der gewählte Dienst und die Modell-IDs neben den bisherigen Timer-Einstellungen.
+
+Erst **Vorschlag erstellen** sendet den sichtbaren Eingabetext, die Planungsvorgaben und das gewählte Modell an den gewählten Dienst. Bei Screenshots wird ausschließlich der erkannte Text verwendet. Die API kann Kosten verursachen. Anbieterwechsel erfolgen manuell. Es gibt keine automatischen Wiederholungen. Ein Abbruch kann eine bereits eingegangene Anfrage beim Anbieter nicht zurücknehmen.
 
 ## Zeitangaben und Pausen
 
@@ -62,8 +97,8 @@ dotnet run --project Tests -c Release
 dotnet publish AdhdFocusOverlay -c Release -r win-x64 --self-contained true -p:EnableWindowsTargeting=true -p:DebugType=None -p:DebugSymbols=false -o publish
 ```
 
-Die erzeugte Datei heißt aus Kompatibilitätsgründen AdhdFocusOverlay.exe und kann für die Auslieferung in FocuSee-1.2.1.exe umbenannt werden. Die Skripte run.bat, build.bat und Start_Overlay.bat verwenden den bisherigen Namen.
+Die erzeugte Datei heißt aus Kompatibilitätsgründen AdhdFocusOverlay.exe und kann für die Auslieferung in FocuSee-1.3.0.exe umbenannt werden. Die Skripte run.bat, build.bat und Start_Overlay.bat verwenden den bisherigen Namen.
 
 Die Tests laufen auch unter Linux. Die Zeitmessung nutzt den monotonen Zeitgeber von .NET. Der Dispatcher aktualisiert die Anzeige alle 200 ms. Bei Verzögerungen rechnet der Ablauf bereits vergangene Zeit auf die folgenden Phasen an, auch wenn mehrere Phasen abgelaufen sind. Manuelles Anhalten setzt die Zeitmessung aus.
 
-Der Vorgänger ist FocuSee 1.1 aus dem lokalen Quellarchiv. Historische Portfolio-Texte und Screenshots im ursprünglichen Projekt beschreiben ältere Fassungen.
+Die Windows-CI prüft zusätzlich die eigenständige EXE per UI Automation. Die Provider-Tests verwenden lokale HTTP-Testantworten und benötigen keine Keys. Historische Entwürfe der Portfoliotexte stehen unter docs/archive.
