@@ -88,6 +88,7 @@ public partial class MainWindow : Window
         _draft = validBreak && PlanInput.Text.Length <= PlanParser.MaxLength
             ? PlanParser.Parse(PlanInput.Text, minutes) : null;
         Placeholder.Visibility = VisibleIf(PlanInput.Text.Length == 0);
+        PlanWithAi.IsEnabled = !_readingImage && validBreak;
         PlanStart.IsEnabled = !_readingImage && _draft?.CanStart == true;
         var count = _draft?.Tasks.Count ?? 0;
         var total = _draft?.TotalMinutes ?? 0;
@@ -97,6 +98,8 @@ public partial class MainWindow : Window
         Notes.Text = _readingImage ? "Windows liest den Screenshot …"
             : !validBreak ? "Bitte 0 bis 720 Minuten Pause eingeben."
             : _draft == null ? "Der Plan ist zu lang. Bitte in kürzere Listen teilen."
+            : count == 0 && _draft.NeedsReview && !PlanInput.Text.Contains('→') && !PlanInput.Text.Contains("->")
+                ? "Zeiten ergänzen oder mit KI in Schritte aufteilen."
             : _draft.Notes.Count > 0 ? string.Join("  ·  ", _draft.Notes)
             : "Für eine andere Pause dazwischen „Pause → 3 min“ einfügen.";
         Notes.ToolTip = Notes.Text;
@@ -283,6 +286,9 @@ public partial class MainWindow : Window
         var done = _session.Finished;
         string button = done ? "Neustart" : _session.Running ? "Pause" : inPlan || _singleStarted ? "Weiter" : "Start";
         SingleStart.Content = QueueStart.Content = button;
+        PlanWithAi.Visibility = VisibleIf(_page == Page.Plan);
+        SimplifyItem.Visibility = VisibleIf(_page == Page.Timer || inPlan && !done && !_session.IsBreak);
+        ReplanItem.Visibility = VisibleIf(inPlan && !done);
         FocusButton.Visibility = VisibleIf(_page != Page.Plan);
         FocusButton.Content = _f2Registered ? "F2   Overlay" : "Overlay";
         FocusButton.IsEnabled = _f2Registered || _spaceRegistered;

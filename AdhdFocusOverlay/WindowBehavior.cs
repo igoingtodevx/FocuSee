@@ -97,7 +97,7 @@ namespace AdhdFocusOverlay
 
         private IntPtr HwndHook(IntPtr hwnd, int msg, IntPtr wParam, IntPtr lParam, ref bool handled)
         {
-            if (msg != Win32Interop.WM_HOTKEY)
+            if (msg != Win32Interop.WM_HOTKEY || !IsEnabled || _aiOpen)
             {
                 return IntPtr.Zero;
             }

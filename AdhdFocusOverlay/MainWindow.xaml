@@ -7,85 +7,6 @@
         TextOptions.TextFormattingMode="Display" UseLayoutRounding="True"
         Loaded="Window_Loaded" Closing="Window_Closing" PreviewKeyDown="Window_KeyDown">
     <Window.Resources>
-        <SolidColorBrush x:Key="Mint" Color="#85E3CA"/>
-        <SolidColorBrush x:Key="Muted" Color="#A7B3BF"/>
-        <SolidColorBrush x:Key="Gold" Color="#FFCB88"/>
-        <Style TargetType="Button">
-            <Setter Property="Background" Value="Transparent"/>
-            <Setter Property="Foreground" Value="#D0DBE4"/>
-            <Setter Property="Padding" Value="9,0"/>
-            <Setter Property="FontSize" Value="12"/>
-            <Setter Property="Height" Value="28"/>
-            <Setter Property="BorderThickness" Value="0"/>
-            <Setter Property="Cursor" Value="Hand"/>
-            <Setter Property="Template">
-                <Setter.Value>
-                    <ControlTemplate TargetType="Button">
-                        <Border x:Name="Surface" Background="{TemplateBinding Background}"
-                                Padding="{TemplateBinding Padding}" CornerRadius="7">
-                            <ContentPresenter VerticalAlignment="Center" HorizontalAlignment="Center"/>
-                        </Border>
-                        <ControlTemplate.Triggers>
-                            <Trigger Property="IsMouseOver" Value="True">
-                                <Setter TargetName="Surface" Property="Background" Value="#37434D"/>
-                                <Setter Property="Foreground" Value="White"/>
-                            </Trigger>
-                            <Trigger Property="IsPressed" Value="True"><Setter TargetName="Surface" Property="Opacity" Value=".72"/></Trigger>
-                            <Trigger Property="IsEnabled" Value="False"><Setter TargetName="Surface" Property="Opacity" Value=".45"/></Trigger>
-                        </ControlTemplate.Triggers>
-                    </ControlTemplate>
-                </Setter.Value>
-            </Setter>
-        </Style>
-        <Style x:Key="Primary" TargetType="Button" BasedOn="{StaticResource {x:Type Button}}">
-            <Setter Property="Background" Value="{StaticResource Mint}"/>
-            <Setter Property="Foreground" Value="#0B2B28"/>
-            <Setter Property="FontWeight" Value="SemiBold"/>
-            <Setter Property="Padding" Value="16,0"/>
-            <Setter Property="Height" Value="34"/>
-            <Setter Property="MinWidth" Value="82"/>
-            <Setter Property="Template">
-                <Setter.Value>
-                    <ControlTemplate TargetType="Button">
-                        <Border x:Name="Solid" Background="{TemplateBinding Background}" CornerRadius="9" Padding="{TemplateBinding Padding}">
-                            <ContentPresenter HorizontalAlignment="Center" VerticalAlignment="Center"/>
-                        </Border>
-                        <ControlTemplate.Triggers>
-                            <Trigger Property="IsMouseOver" Value="True"><Setter TargetName="Solid" Property="Background" Value="#A6F5DF"/></Trigger>
-                            <Trigger Property="IsPressed" Value="True"><Setter TargetName="Solid" Property="Background" Value="#64CEB0"/></Trigger>
-                            <Trigger Property="IsEnabled" Value="False"><Setter TargetName="Solid" Property="Opacity" Value=".43"/></Trigger>
-                        </ControlTemplate.Triggers>
-                    </ControlTemplate>
-                </Setter.Value>
-            </Setter>
-        </Style>
-        <Style x:Key="Icon" TargetType="Button" BasedOn="{StaticResource {x:Type Button}}">
-            <Setter Property="Width" Value="28"/>
-            <Setter Property="Padding" Value="0"/>
-        </Style>
-        <Style TargetType="TextBox">
-            <Setter Property="CaretBrush" Value="{StaticResource Mint}"/>
-            <Setter Property="SelectionBrush" Value="#52BBA9"/>
-            <Setter Property="Foreground" Value="#EEF5F7"/>
-            <Setter Property="Background" Value="#11161C"/>
-            <Setter Property="BorderBrush" Value="#35404B"/>
-            <Setter Property="BorderThickness" Value="1"/>
-            <Setter Property="Padding" Value="9,6"/>
-            <Setter Property="VerticalContentAlignment" Value="Center"/>
-            <Setter Property="Template">
-                <Setter.Value>
-                    <ControlTemplate TargetType="TextBox">
-                        <Border x:Name="Field" Background="{TemplateBinding Background}" CornerRadius="8"
-                                BorderThickness="1" BorderBrush="{TemplateBinding BorderBrush}">
-                            <ScrollViewer x:Name="PART_ContentHost" Focusable="False"/>
-                        </Border>
-                        <ControlTemplate.Triggers>
-                            <Trigger Property="IsKeyboardFocused" Value="True"><Setter TargetName="Field" Property="BorderBrush" Value="#608D88"/></Trigger>
-                        </ControlTemplate.Triggers>
-                    </ControlTemplate>
-                </Setter.Value>
-            </Setter>
-        </Style>
         <Style TargetType="ScrollBar">
             <Setter Property="Width" Value="6"/>
             <Setter Property="Template">
@@ -151,6 +72,10 @@
                                 <Path Fill="#D0DBE4" Data="M 0,1.5 A1.5,1.5 0 1 1 3,1.5 A1.5,1.5 0 1 1 0,1.5 M 6,1.5 A1.5,1.5 0 1 1 9,1.5 A1.5,1.5 0 1 1 6,1.5 M 12,1.5 A1.5,1.5 0 1 1 15,1.5 A1.5,1.5 0 1 1 12,1.5"/>
                                 <Button.ContextMenu>
                                     <ContextMenu x:Name="OptionsContextMenu">
+                                        <MenuItem Header="KI einrichten …" Click="AiSettings_Click"/>
+                                        <MenuItem x:Name="SimplifyItem" Header="Aufgabe aufteilen …" Click="Simplify_Click"/>
+                                        <MenuItem x:Name="ReplanItem" Header="Rest neu planen …" Click="Replan_Click"/>
+                                        <Separator/>
                                         <MenuItem Header="Darstellung">
                                             <MenuItem Header="Ruhig" Tag="Quiet" Click="VisualPresetMenuItem_Click"/>
                                             <MenuItem Header="Klar" Tag="Clear" Click="VisualPresetMenuItem_Click"/>
@@ -285,6 +210,9 @@
                     <Grid Grid.Row="2">
                         <TextBlock x:Name="Hint" Margin="2,0,114,0" Foreground="{StaticResource Muted}" FontSize="11"
                                    VerticalAlignment="Center" TextTrimming="CharacterEllipsis"/>
+                        <Button x:Name="PlanWithAi" HorizontalAlignment="Right" Height="22" Padding="6,0"
+                                FontSize="12" Foreground="{StaticResource Mint}" Visibility="Collapsed"
+                                Content="Mit KI strukturieren" Click="Structure_Click" ToolTip="Ziel, Zeitbudget und Energie wählen"/>
                         <Button HorizontalAlignment="Right" x:Name="FocusButton" Padding="6,0" Height="22"
                                 FontSize="11" Foreground="#C3CFDA" Content="F2   Overlay"
                                 ToolTip="Klickdurchlässig einblenden · F2 oder Strg+Shift+Leertaste" Click="Focus_Click"/>
