@@ -15,6 +15,10 @@ function Wait-ForControl($Parent, $Property, $Value, $SearchScope) {
         if ($process.HasExited) { throw "FocuSee exited during startup." }
         Start-Sleep -Milliseconds 200
     }
+    $processFilter = [System.Windows.Automation.PropertyCondition]::new($ui::ProcessIdProperty, $process.Id)
+    foreach ($item in $desktop.FindAll($scope::Descendants, $processFilter)) {
+        Write-Host $item.Current.ClassName $item.Current.AutomationId $item.Current.Name
+    }
     throw "Control was not found: $Value"
 }
 
@@ -32,7 +36,7 @@ try {
     $start = Wait-ForControl $window $ui::AutomationIdProperty 'PlanStart' $scope::Descendants
     if (!$start.Current.IsEnabled) { throw 'Plan did not validate' }
     Invoke-Button $window 'PlanWithAi'
-    $dialog = Wait-ForControl $desktop $ui::NameProperty ('FocuSee ' + [char]183 + ' KI-Planung') $scope::Children
+    $dialog = Wait-ForControl $desktop $ui::NameProperty ('FocuSee ' + [char]183 + ' KI-Planung') $scope::Descendants
     $field = Wait-ForControl $dialog $ui::AutomationIdProperty 'Secret' $scope::Descendants
     if (!$field.Current.IsPassword) { throw 'API key input must be masked' }
     $model = Wait-ForControl $dialog $ui::AutomationIdProperty 'Model' $scope::Descendants
