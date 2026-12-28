@@ -1,0 +1,48 @@
+# Exercise the published binary on a fresh Windows runner without entering a key.
+$ErrorActionPreference = 'Stop'
+Add-Type -AssemblyName UIAutomationClient
+Add-Type -AssemblyName UIAutomationTypes
+$ui = [System.Windows.Automation.AutomationElement]
+$scope = [System.Windows.Automation.TreeScope]
+$desktop = $ui::RootElement
+$process = Start-Process -FilePath "$PSScriptRoot\..\publish\AdhdFocusOverlay.exe" -PassThru
+
+function Wait-ForControl($Parent, $Property, $Value, $SearchScope) {
+    $condition = [System.Windows.Automation.PropertyCondition]::new($Property, $Value)
+    for ($i = 0; $i -lt 100; $i++) {
+        $element = $Parent.FindFirst($SearchScope, $condition)
+        if ($null -ne $element) { return $element }
+        if ($process.HasExited) { throw "FocuSee exited during startup." }
+        Start-Sleep -Milliseconds 200
+    }
+    throw "Control was not found: $Value"
+}
+
+function Invoke-Button($Parent, $Id) {
+    $element = Wait-ForControl $Parent $ui::AutomationIdProperty $Id $scope::Descendants
+    $element.GetCurrentPattern([System.Windows.Automation.InvokePattern]::Pattern).Invoke()
+}
+
+try {
+    $window = Wait-ForControl $desktop $ui::NameProperty 'FocuSee' $scope::Children
+    if ($window.Current.ProcessId -ne $process.Id) { throw 'Unexpected window owner' }
+    Invoke-Button $window 'PlanTab'
+    $editor = Wait-ForControl $window $ui::AutomationIdProperty 'PlanInput' $scope::Descendants
+    $editor.GetCurrentPattern([System.Windows.Automation.ValuePattern]::Pattern).SetValue('Outline -> 20 min')
+    $start = Wait-ForControl $window $ui::AutomationIdProperty 'PlanStart' $scope::Descendants
+    if (!$start.Current.IsEnabled) { throw 'Plan did not validate' }
+    Invoke-Button $window 'PlanWithAi'
+    $dialog = Wait-ForControl $desktop $ui::NameProperty ('FocuSee ' + [char]183 + ' KI-Planung') $scope::Children
+    $field = Wait-ForControl $dialog $ui::AutomationIdProperty 'Secret' $scope::Descendants
+    if (!$field.Current.IsPassword) { throw 'API key input must be masked' }
+    $model = Wait-ForControl $dialog $ui::AutomationIdProperty 'Model' $scope::Descendants
+    if ($model.GetCurrentPattern([System.Windows.Automation.ValuePattern]::Pattern).Current.Value -notlike 'claude-*') {
+        throw 'Claude should be the default'
+    }
+    Invoke-Button $dialog 'Back'
+    Start-Sleep -Milliseconds 400
+    if (!$start.Current.IsEnabled -or $start.Current.IsOffscreen) { throw 'Plan lost after cancel' }
+    Write-Output 'Windows UI smoke test passed.'
+} finally {
+    if (!$process.HasExited) { Stop-Process -Id $process.Id }
+}
