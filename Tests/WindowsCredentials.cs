@@ -7,8 +7,8 @@ internal static class WindowsCredentials
         if (!OperatingSystem.IsWindows() || Environment.GetEnvironmentVariable("GITHUB_ACTIONS") != "true")
             return;
 
-        // A fresh numeric target outside the real provider list, only on the Windows runner.
-        var test = (Provider)Random.Shared.Next(100000, int.MaxValue);
+        // A fresh target outside the real provider list, only on the Windows runner.
+        var test = "CI-" + Guid.NewGuid().ToString("N");
         check(CredentialStore.Read(test) == null, "Isoliertes Testziel");
         try
         {

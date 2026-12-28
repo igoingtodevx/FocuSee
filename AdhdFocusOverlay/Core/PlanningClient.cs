@@ -10,29 +10,6 @@ using System.Threading.Tasks;
 
 namespace AdhdFocusOverlay;
 
-internal enum Provider { Claude, OpenAI, OpenRouter, Nvidia }
-
-internal sealed record Service(string Name, string DefaultModel, string Endpoint)
-{
-    internal static Service For(Provider provider) => provider switch
-    {
-        Provider.Claude => new("Claude", "claude-sonnet-4-6", "https://api.anthropic.com/v1/messages"),
-        Provider.OpenAI => new("OpenAI", "gpt-4.1-mini", "https://api.openai.com/v1/chat/completions"),
-        Provider.OpenRouter => new("OpenRouter", "openai/gpt-4.1-mini", "https://openrouter.ai/api/v1/chat/completions"),
-        Provider.Nvidia => new("NVIDIA NIM", "meta/llama-3.3-70b-instruct", "https://integrate.api.nvidia.com/v1/chat/completions"),
-        _ => throw new ArgumentOutOfRangeException(nameof(provider))
-    };
-
-    internal static void Validate(string model, string key)
-    {
-        if (string.IsNullOrEmpty(model) || model.Length > 160 || model.Any(c => c is < '!' or > '~')
-            || model == key || model.StartsWith("sk-") || model.StartsWith("nvapi-"))
-            throw new PlanningException("Bitte eine gültige Modell-ID eintragen.");
-        if (string.IsNullOrEmpty(key) || key.Length > 1024 || key.Any(c => c is < '!' or > '~'))
-            throw new PlanningException("Bitte einen gültigen API-Key ohne Leerzeichen hinterlegen.");
-    }
-}
-
 internal sealed class PlanningClient(HttpClient http)
 {
     internal static readonly PlanningClient Shared = new(new HttpClient(
@@ -42,30 +19,54 @@ internal sealed class PlanningClient(HttpClient http)
         MaxResponseContentBufferSize = 512 * 1024
     });
 
-    internal async Task<IReadOnlyList<FocusTask>> GenerateAsync(Provider provider, string model,
+    private static void Authorize(HttpRequestMessage request, Service service, string key)
+    {
+        if (key.Length == 0) return;
+        if (service.Format == ApiFormat.Azure) request.Headers.Add("api-key", key);
+        else request.Headers.Authorization = new AuthenticationHeaderValue("Bearer", key);
+    }
+
+    // Only the explicit local model picker uses this route. No plan is included.
+    internal async Task<string[]> LocalModelsAsync(Service service, string key, CancellationToken token)
+    {
+        if (service.Group != ServiceGroup.Local) throw new InvalidOperationException();
+        using var request = new HttpRequestMessage(HttpMethod.Get, new Uri(new Uri(service.Endpoint), "/v1/models"));
+        Authorize(request, service, key);
+        using var response = await http.SendAsync(request, token).ConfigureAwait(false);
+        response.EnsureSuccessStatusCode();
+        using var json = JsonDocument.Parse(await response.Content.ReadAsByteArrayAsync(token).ConfigureAwait(false));
+        return json.RootElement.GetProperty("data").EnumerateArray()
+            .Select(item => item.GetProperty("id").GetString())
+            .OfType<string>()
+            .Where(id => id.Length is > 0 and <= 160 && id.All(c => c is >= '!' and <= '~'))
+            .Distinct().Order().Take(250).ToArray();
+    }
+
+    internal async Task<IReadOnlyList<FocusTask>> GenerateAsync(Service service, string model,
         string key, PlanningInput input, CancellationToken token)
     {
-        Service.Validate(model, key);
-        var service = Service.For(provider);
+        service.Validate(model, key);
         string system = input.Prompt();
         using var request = new HttpRequestMessage(HttpMethod.Post, service.Endpoint);
         var user = new { role = "user", content = input.Text };
         const int limit = 3072;
-        if (provider == Provider.Claude)
+        if (service.Format == ApiFormat.Messages)
         {
-            request.Headers.Add("x-api-key", key);
+            if (key.Length > 0) request.Headers.Add("x-api-key", key);
             request.Headers.Add("anthropic-version", "2023-06-01");
             request.Content = JsonContent.Create(new { model, system, messages = new[] { user }, max_tokens = limit });
         }
         else
         {
-            request.Headers.Authorization = new AuthenticationHeaderValue("Bearer", key);
-            request.Content = JsonContent.Create(new Dictionary<string, object>
-            {
-                ["model"] = model,
-                ["messages"] = new[] { new { role = "system", content = system }, user },
-                [provider == Provider.OpenAI ? "max_completion_tokens" : "max_tokens"] = limit
-            });
+            Authorize(request, service, key);
+            request.Content = service.Format == ApiFormat.Responses
+                ? JsonContent.Create(new { model, instructions = system, input = input.Text, max_output_tokens = limit, store = false })
+                : JsonContent.Create(new Dictionary<string, object>
+                {
+                    ["model"] = model,
+                    ["messages"] = new[] { new { role = "system", content = system }, user },
+                    [service.Format == ApiFormat.ModernChat ? "max_completion_tokens" : "max_tokens"] = limit
+                });
         }
 
         try
@@ -87,12 +88,21 @@ internal sealed class PlanningClient(HttpClient http)
             using var json = JsonDocument.Parse(bytes);
             var root = json.RootElement;
             string? text;
-            if (provider == Provider.Claude)
+            if (service.Format == ApiFormat.Messages)
             {
                 if (root.GetProperty("stop_reason").GetString() != "end_turn") throw PlanProposal.Invalid();
                 text = string.Concat(root.GetProperty("content").EnumerateArray()
                     .Where(b => b.GetProperty("type").GetString() == "text")
                     .Select(b => b.GetProperty("text").GetString()));
+            }
+            else if (service.Format == ApiFormat.Responses)
+            {
+                if (root.GetProperty("status").GetString() != "completed") throw PlanProposal.Invalid();
+                text = string.Concat(root.GetProperty("output").EnumerateArray()
+                    .Where(item => item.GetProperty("type").GetString() == "message")
+                    .SelectMany(item => item.GetProperty("content").EnumerateArray())
+                    .Where(part => part.GetProperty("type").GetString() == "output_text")
+                    .Select(part => part.GetProperty("text").GetString()));
             }
             else
             {

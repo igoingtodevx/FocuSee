@@ -6,8 +6,32 @@
         AllowsTransparency="True" Background="Transparent" ShowInTaskbar="False" Topmost="True"
         FontFamily="Segoe UI, Liberation Sans, Arial" FontSize="13" Foreground="#F2F5F7"
         TextOptions.TextFormattingMode="Display" UseLayoutRounding="True"
-        PreviewKeyDown="OnKey" Closed="OnClosedWindow">
+        PreviewKeyDown="OnKey" Closed="OnClosedWindow" SizeChanged="WindowSizeChanged">
     <Window.Resources>
+        <Style x:Key="Picker" TargetType="Button" BasedOn="{StaticResource {x:Type Button}}">
+            <Setter Property="Height" Value="34"/>
+            <Setter Property="Background" Value="#283643"/>
+            <Setter Property="FontSize" Value="13"/>
+            <Setter Property="Template">
+                <Setter.Value>
+                    <ControlTemplate TargetType="Button">
+                        <Border x:Name="Surface" Background="{TemplateBinding Background}" CornerRadius="7">
+                            <Grid Margin="12,0">
+                                <TextBlock Text="{TemplateBinding Content}" VerticalAlignment="Center"
+                                           Margin="0,0,20,0" TextTrimming="CharacterEllipsis"/>
+                                <Path Data="M 0,0 L 4,4 L 8,0" Stroke="{StaticResource Mint}" StrokeThickness="1.5"
+                                      HorizontalAlignment="Right" VerticalAlignment="Center"/>
+                            </Grid>
+                        </Border>
+                        <ControlTemplate.Triggers>
+                            <Trigger Property="IsMouseOver" Value="True">
+                                <Setter TargetName="Surface" Property="Background" Value="#37434D"/>
+                            </Trigger>
+                        </ControlTemplate.Triggers>
+                    </ControlTemplate>
+                </Setter.Value>
+            </Setter>
+        </Style>
         <Style x:Key="Label" TargetType="TextBlock">
             <Setter Property="Foreground" Value="{StaticResource Muted}"/>
             <Setter Property="FontSize" Value="12"/>
@@ -32,23 +56,42 @@
                 <StackPanel>
                     <Grid Margin="0,6,0,8">
                         <TextBlock x:Name="TitleText" FontSize="19" FontWeight="SemiBold" VerticalAlignment="Center"/>
-                        <Button x:Name="ServiceButton" Click="Settings_Click" HorizontalAlignment="Right"
+                        <Button x:Name="ServiceButton" Click="Settings_Click" MaxWidth="154" HorizontalAlignment="Right"
                                 Foreground="{StaticResource Mint}" Background="#203D3B" ToolTip="Anbieter, Modell und API-Key ändern"/>
                     </Grid>
                     <StackPanel x:Name="Setup">
-                        <TextBlock Style="{StaticResource Label}" Text="Anbieter"/>
-                        <UniformGrid x:Name="Providers" Rows="1"/>
-                        <TextBlock Style="{StaticResource Label}" Text="Modell-ID"/>
+                        <UniformGrid Rows="1" Margin="0,8,0,12">
+                            <Button x:Name="CloudTab" Content="Cloud" Click="Cloud_Click" Height="32" Margin="0,0,3,0"/>
+                            <Button x:Name="LocalTab" Content="Lokal" Click="Local_Click" Height="32" Margin="3,0"/>
+                            <Button x:Name="CustomTab" Content="Eigene API" Click="Custom_Click" Height="32" Margin="3,0,0,0"/>
+                        </UniformGrid>
+                        <Button x:Name="ProviderPicker" Style="{StaticResource Picker}" Click="Provider_Click"
+                                AutomationProperties.Name="Anbieter auswählen"/>
+                        <TextBlock x:Name="Destination" Style="{StaticResource Label}" Margin="1,6,0,0" FontSize="11"/>
+                        <StackPanel x:Name="CustomFields">
+                            <TextBlock Style="{StaticResource Label}" Text="Profilname"/>
+                            <TextBox x:Name="ProfileName" MaxLength="36" AutomationProperties.Name="Profilname"/>
+                            <TextBlock Style="{StaticResource Label}" Text="API-Format"/>
+                            <Button x:Name="FormatPicker" Style="{StaticResource Picker}" Click="Format_Click"/>
+                            <TextBlock Style="{StaticResource Label}" Text="URL · Basis bis /v1 oder vollständiger Endpunkt"/>
+                            <TextBox x:Name="Address" MaxLength="512" AutomationProperties.Name="API-URL"
+                                     ToolTip="Beispiel https://example.org/v1 · keine Keys in der URL"/>
+                        </StackPanel>
+                        <DockPanel Margin="0,8,0,2">
+                            <Button x:Name="LocalModels" DockPanel.Dock="Right" Content="Modelle laden" Foreground="{StaticResource Mint}"
+                                    ToolTip="Installierte Modelle auf diesem PC abfragen" Click="LocalModels_Click"/>
+                            <TextBlock Style="{StaticResource Label}" Text="Modell-ID" VerticalAlignment="Center" Margin="0"/>
+                        </DockPanel>
                         <TextBox x:Name="Model" MaxLength="160" AutomationProperties.Name="Modell-ID" Height="36"/>
                         <DockPanel Margin="0,8,0,2">
+                            <Button x:Name="RemoveProfile" DockPanel.Dock="Right" Content="Profil löschen" Click="RemoveProfile_Click"/>
                             <Button x:Name="Forget" DockPanel.Dock="Right" Content="Key löschen" Click="Forget_Click"/>
                             <TextBlock x:Name="KeyLabel" Style="{StaticResource Label}" VerticalAlignment="Center" Margin="0"/>
                         </DockPanel>
                         <PasswordBox x:Name="Secret" Height="36" Padding="9,0" VerticalContentAlignment="Center"
                                      MaxLength="1024" Background="#11161C" Foreground="#F2F5F7" BorderBrush="#35404B"
                                      CaretBrush="{StaticResource Mint}" AutomationProperties.Name="API-Key"/>
-                        <TextBlock Style="{StaticResource Label}" LineHeight="18"
-                                   Text="Windows speichert jeden Key getrennt in der Anmeldeinformationsverwaltung. Erst „Vorschlag erstellen“ sendet Text und Zeitvorgaben an den gewählten Dienst. API-Kosten sind möglich."/>
+                        <TextBlock x:Name="StorageNote" Style="{StaticResource Label}" LineHeight="18"/>
                     </StackPanel>
                     <StackPanel x:Name="Request">
                         <TextBlock x:Name="InputLabel" Style="{StaticResource Label}" Text="Ziel oder Aufgaben"/>
