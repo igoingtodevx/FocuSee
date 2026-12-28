@@ -9,9 +9,9 @@ internal static class CredentialStore
 {
     private const uint Generic = 1, LocalMachine = 2;
     private const int NotFound = 1168;
-    private static string Target(Provider provider) => "FocuSee/API/" + provider;
+    private static string Target(string provider) => "FocuSee/API/" + provider;
 
-    internal static string? Read(Provider provider)
+    internal static string? Read(string provider)
     {
         if (!CredReadW(Target(provider), Generic, 0, out var address))
         {
@@ -27,7 +27,7 @@ internal static class CredentialStore
         finally { CredFree(address); }
     }
 
-    internal static void Save(Provider provider, string key)
+    internal static void Save(string provider, string key)
     {
         var entry = new Credential
         {
@@ -45,7 +45,7 @@ internal static class CredentialStore
         finally { Marshal.ZeroFreeCoTaskMemUnicode(entry.Blob); }
     }
 
-    internal static void Delete(Provider provider)
+    internal static void Delete(string provider)
     {
         if (!CredDeleteW(Target(provider), Generic, 0) && Marshal.GetLastWin32Error() != NotFound)
             throw Failure();

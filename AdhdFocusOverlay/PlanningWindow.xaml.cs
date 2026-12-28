@@ -20,10 +20,8 @@ public partial class PlanningWindow : Window
     private readonly PlanningContext? _context;
     private readonly PlanningClient _client;
     private Stage _stage;
-    private Provider _provider;
     private Energy _energy;
     private CancellationTokenSource? _pending;
-    private bool _hasKey;
     internal string? AcceptedText { get; private set; }
 
     internal PlanningWindow(AppSettings settings, PlanningContext? context, PlanningClient? client = null)
@@ -35,8 +33,6 @@ public partial class PlanningWindow : Window
         _client = client ?? PlanningClient.Shared;
         MaxHeight = SystemParameters.WorkArea.Height - 16;
         Width = Math.Min(Width, SystemParameters.WorkArea.Width - 16);
-        if (!Enum.TryParse(_settings.PlanningProvider, out _provider) || !Enum.IsDefined(_provider))
-            _provider = Provider.Claude;
         if (context != null)
         {
             SourceText.Text = context.Text;
@@ -51,26 +47,11 @@ public partial class PlanningWindow : Window
                 + " Zeitbudget leer lassen für eine Schätzung.";
             ChooseEnergy(Energy.Normal);
         }
-        SelectProvider(_provider);
-        ShowStage(context == null || !_hasKey ? Stage.Setup : Stage.Request);
+        LoadProviders();
+        ShowStage(context == null || !_canRequest ? Stage.Setup : Stage.Request);
     }
 
     private int RequestBreak => _context?.Mode == PlanningMode.Simplify ? 0 : _context?.Pause ?? 0;
-    private string StoredModel => _settings.Models.GetValueOrDefault(_provider.ToString()) ?? Service.For(_provider).DefaultModel;
-
-    private void SelectProvider(Provider value)
-    {
-        _provider = value;
-        Secret.Clear();
-        Model.Text = StoredModel;
-        Feedback.Text = "";
-        _hasKey = false;
-        try { _hasKey = CredentialStore.Read(value) != null; }
-        catch (PlanningException ex) { Feedback.Text = ex.Message; }
-        KeyLabel.Text = _hasKey ? "Key gespeichert · zum Ersetzen neu eingeben" : "API-Key";
-        Forget.IsEnabled = _hasKey;
-        Segments(Providers, Enum.GetValues<Provider>(), value, p => Service.For(p).Name, SelectProvider);
-    }
 
     private void ChooseEnergy(Energy value)
     {
@@ -99,11 +80,11 @@ public partial class PlanningWindow : Window
     private void ShowStage(Stage stage)
     {
         _stage = stage;
-        var name = Service.For(_provider).Name;
+        var name = Active.Name;
         Setup.Visibility = stage == Stage.Setup ? Visibility.Visible : Visibility.Collapsed;
         Request.Visibility = ServiceButton.Visibility = stage == Stage.Request ? Visibility.Visible : Visibility.Collapsed;
         Review.Visibility = stage == Stage.Review ? Visibility.Visible : Visibility.Collapsed;
-        ServiceButton.Content = name + "  ···";
+        ServiceButton.Content = (name.Length > 16 ? name[..14] + "…" : name) + "  ···";
         Next.IsEnabled = true;
         Back.Content = stage == Stage.Review ? "Zurück" : "Abbrechen";
         if (stage != Stage.Setup) Feedback.Text = "";
@@ -120,7 +101,8 @@ public partial class PlanningWindow : Window
                     PlanningMode.Simplify => "Aufgabe aufteilen",
                     _ => "Plan strukturieren"
                 };
-                Disclosure.Text = $"{name} · {StoredModel}\nDer Text oben, Zeitvorgaben und Energie gehen an {name}. API-Kosten sind möglich.";
+                Disclosure.Text = $"{name} · {StoredModel}\nText, Zeitvorgaben und Energie gehen an {new Uri(Active.Endpoint).Authority}.";
+                if (Active.Group != ServiceGroup.Local) Disclosure.Text += " API-Kosten sind möglich.";
                 Next.Content = "Vorschlag erstellen";
                 SourceText.Focus();
                 break;
@@ -135,21 +117,6 @@ public partial class PlanningWindow : Window
         }
     }
 
-    private void SaveProvider()
-    {
-        string model = Model.Text.Trim();
-        string key = Secret.Password.Trim();
-        bool replace = key.Length != 0;
-        if (!replace) key = CredentialStore.Read(_provider) ?? "";
-        Service.Validate(model, key);
-        if (replace) CredentialStore.Save(_provider, key);
-        Secret.Clear();
-        _settings.PlanningProvider = _provider.ToString();
-        _settings.Models[_settings.PlanningProvider] = model;
-        if (_context == null) Close();
-        else ShowStage(Stage.Request);
-    }
-
     private async Task GenerateAsync()
     {
         int? budget = null;
@@ -157,14 +124,14 @@ public partial class PlanningWindow : Window
             budget = int.TryParse(Budget.Text, out int minutes) ? minutes : -1;
         var input = new PlanningInput(SourceText.Text.Trim(), _context!.Mode, _energy, budget, RequestBreak);
         input.Validate();
-        var key = CredentialStore.Read(_provider) ?? throw new PlanningException("Bitte zuerst einen API-Key hinterlegen.");
+        var key = CredentialStore.Read(Active.Id) ?? "";
         using var cancel = new CancellationTokenSource();
         _pending = cancel;
         Next.IsEnabled = Request.IsEnabled = ServiceButton.IsEnabled = false;
         Feedback.Text = "Vorschlag wird erstellt …";
         try
         {
-            var steps = await _client.GenerateAsync(_provider, StoredModel, key, input, cancel.Token);
+            var steps = await _client.GenerateAsync(Active, StoredModel, key, input, cancel.Token);
             cancel.Token.ThrowIfCancellationRequested();
             var proposal = steps.ToList();
             // The rest of the queue stays local when splitting a single task.
@@ -217,16 +184,8 @@ public partial class PlanningWindow : Window
 
     private void Settings_Click(object sender, RoutedEventArgs e)
     {
-        SelectProvider(_provider);
+        SelectProvider(Active);
         ShowStage(Stage.Setup);
-    }
-
-    private void Forget_Click(object sender, RoutedEventArgs e)
-    {
-        if (MessageBox.Show(this, $"Key für {Service.For(_provider).Name} von diesem PC löschen?",
-            "FocuSee", MessageBoxButton.YesNo, MessageBoxImage.Question) != MessageBoxResult.Yes) return;
-        try { CredentialStore.Delete(_provider); SelectProvider(_provider); }
-        catch (PlanningException ex) { Feedback.Text = ex.Message; }
     }
 
     private void Back_Click(object sender, RoutedEventArgs e)

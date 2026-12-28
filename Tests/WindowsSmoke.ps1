@@ -43,6 +43,20 @@ try {
     if ($model.GetCurrentPattern([System.Windows.Automation.ValuePattern]::Pattern).Current.Value -notlike 'claude-*') {
         throw 'Claude should be the default'
     }
+    Invoke-Button $dialog 'LocalTab'
+    $local = Wait-ForControl $dialog $ui::AutomationIdProperty 'LocalModels' $scope::Descendants
+    if ($local.Current.IsOffscreen) { throw 'Local model picker missing' }
+    Invoke-Button $dialog 'CustomTab'
+    $profile = Wait-ForControl $dialog $ui::AutomationIdProperty 'ProfileName' $scope::Descendants
+    $address = Wait-ForControl $dialog $ui::AutomationIdProperty 'Address' $scope::Descendants
+    $profile.GetCurrentPattern([System.Windows.Automation.ValuePattern]::Pattern).SetValue('Windows test')
+    $address.GetCurrentPattern([System.Windows.Automation.ValuePattern]::Pattern).SetValue('http://127.0.0.1:11434/v1')
+    $model.GetCurrentPattern([System.Windows.Automation.ValuePattern]::Pattern).SetValue('local-test')
+    Invoke-Button $dialog 'Next'
+    $source = Wait-ForControl $dialog $ui::AutomationIdProperty 'SourceText' $scope::Descendants
+    if ($source.GetCurrentPattern([System.Windows.Automation.ValuePattern]::Pattern).Current.Value -notlike 'Outline*') {
+        throw 'Missing plan text after saving local profile'
+    }
     Invoke-Button $dialog 'Back'
     Start-Sleep -Milliseconds 400
     if (!$start.Current.IsEnabled -or $start.Current.IsOffscreen) { throw 'Plan lost after cancel' }
