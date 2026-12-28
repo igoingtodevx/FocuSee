@@ -1,13 +1,13 @@
 # FocuSee
 
-[Windows x64 herunterladen](https://github.com/igoingtodevx/FocuSee/releases/latest) · [Portfolio](https://sejerlaenner.tech/tools/fococ) · [Neues in 1.4.0](docs/RELEASE_NOTES_1.4.0.md)
+[Windows x64 herunterladen](https://github.com/igoingtodevx/FocuSee/releases/latest) · [Portfolio](https://sejerlaenner.tech/tools/fococ) · [Neues in 1.4.1](docs/RELEASE_NOTES_1.4.1.md)
 
 FocuSee ist ein portabler Fokus-Timer für Windows 10 ab Version 1809 und Windows 11 (x64). In der schwebenden Zeile bleiben Aufgabe und Restzeit sichtbar. Mausklicks erreichen das Programm darunter.
 
 ## Schnellstart
 
 1. ZIP entpacken und eine laufende ältere FocuSee-Version beenden. Die Programme verwenden dieselben Einstellungen und Tastenkürzel.
-2. FocuSee-1.4.0.exe öffnen. Diese Version hat keine digitale Signatur.
+2. FocuSee-1.4.1.exe öffnen. Diese Version hat keine digitale Signatur.
 3. Im Tab **Timer** eine Aufgabe schreiben und Enter drücken. Für einen ganzen Plan den Text inklusive Zeiten mit **Strg+V** einfügen. FocuSee öffnet den erkannten Plan zur Vorschau. Einfügen startet keinen Timer.
 4. Zeiten prüfen und bei Bedarf Pausen wählen. Den Ablauf mit **Plan starten** oder **Strg+Enter** starten. Danach wechseln Aufgaben und Pausen automatisch.
 
@@ -114,7 +114,7 @@ dotnet run --project Tests -c Release
 dotnet publish AdhdFocusOverlay -c Release -r win-x64 --self-contained true -p:EnableWindowsTargeting=true -p:DebugType=None -p:DebugSymbols=false -o publish
 ```
 
-Die erzeugte Datei heißt aus Kompatibilitätsgründen AdhdFocusOverlay.exe und kann für die Auslieferung in FocuSee-1.4.0.exe umbenannt werden. Die Skripte run.bat, build.bat und Start_Overlay.bat verwenden den bisherigen Namen.
+Die erzeugte Datei heißt aus Kompatibilitätsgründen AdhdFocusOverlay.exe und kann für die Auslieferung in FocuSee-1.4.1.exe umbenannt werden. Die Skripte run.bat, build.bat und Start_Overlay.bat verwenden den bisherigen Namen.
 
 Die Tests laufen auch unter Linux. Die Zeitmessung nutzt den monotonen Zeitgeber von .NET. Der Dispatcher aktualisiert die Anzeige alle 200 ms. Bei Verzögerungen rechnet der Ablauf bereits vergangene Zeit auf die folgenden Phasen an, auch wenn mehrere Phasen abgelaufen sind. Manuelles Anhalten setzt die Zeitmessung aus.
 

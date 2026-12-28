@@ -27,9 +27,30 @@ function Invoke-Button($Parent, $Id) {
     $element.GetCurrentPattern([System.Windows.Automation.InvokePattern]::Pattern).Invoke()
 }
 
+function Test-Minimize($element) {
+    $pattern = $element.GetCurrentPattern([System.Windows.Automation.WindowPattern]::Pattern)
+    if (!$pattern.Current.CanMinimize) { throw 'Missing minimize support' }
+    $pattern.SetWindowVisualState([System.Windows.Automation.WindowVisualState]::Minimized)
+    Start-Sleep -Milliseconds 400
+    if ($pattern.Current.WindowVisualState -ne 'Minimized') { throw 'Minimize failed' }
+    $pattern.SetWindowVisualState([System.Windows.Automation.WindowVisualState]::Normal)
+    Start-Sleep -Milliseconds 400
+    if ($pattern.Current.WindowVisualState -ne 'Normal') { throw 'Restore failed' }
+}
+
+function Test-Dropdown($parent, $id) {
+    $control = Wait-ForControl $parent $ui::AutomationIdProperty $id $scope::Descendants
+    $pattern = $control.GetCurrentPattern([System.Windows.Automation.ExpandCollapsePattern]::Pattern)
+    $pattern.Expand()
+    Start-Sleep -Milliseconds 200
+    if ($pattern.Current.ExpandCollapseState -ne 'Expanded') { throw "Cannot open $id" }
+    $pattern.Collapse()
+}
+
 try {
     $window = Wait-ForControl $desktop $ui::NameProperty 'FocuSee' $scope::Children
     if ($window.Current.ProcessId -ne $process.Id) { throw 'Unexpected window owner' }
+    Test-Minimize $window
     Invoke-Button $window 'PlanTab'
     $editor = Wait-ForControl $window $ui::AutomationIdProperty 'PlanInput' $scope::Descendants
     $editor.GetCurrentPattern([System.Windows.Automation.ValuePattern]::Pattern).SetValue('Outline -> 20 min')
@@ -39,6 +60,9 @@ try {
     $dialog = Wait-ForControl $desktop $ui::NameProperty ('FocuSee ' + [char]183 + ' KI-Planung') $scope::Descendants
     $field = Wait-ForControl $dialog $ui::AutomationIdProperty 'Secret' $scope::Descendants
     if (!$field.Current.IsPassword) { throw 'API key input must be masked' }
+    Test-Minimize $dialog
+    Test-Dropdown $dialog 'ProviderPicker'
+    Test-Dropdown $dialog 'Model'
     $model = Wait-ForControl $dialog $ui::AutomationIdProperty 'Model' $scope::Descendants
     if ($model.GetCurrentPattern([System.Windows.Automation.ValuePattern]::Pattern).Current.Value -notlike 'claude-*') {
         throw 'Claude should be the default'
@@ -47,6 +71,7 @@ try {
     $local = Wait-ForControl $dialog $ui::AutomationIdProperty 'LocalModels' $scope::Descendants
     if ($local.Current.IsOffscreen) { throw 'Local model picker missing' }
     Invoke-Button $dialog 'CustomTab'
+    Test-Dropdown $dialog 'FormatPicker'
     $profile = Wait-ForControl $dialog $ui::AutomationIdProperty 'ProfileName' $scope::Descendants
     $address = Wait-ForControl $dialog $ui::AutomationIdProperty 'Address' $scope::Descendants
     $profile.GetCurrentPattern([System.Windows.Automation.ValuePattern]::Pattern).SetValue('Windows test')
