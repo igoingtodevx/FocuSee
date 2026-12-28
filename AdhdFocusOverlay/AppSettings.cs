@@ -4,6 +4,8 @@ namespace AdhdFocusOverlay
 {
     public class AppSettings
     {
+        public string PlanningProvider { get; set; } = "Claude";
+        public Dictionary<string, string> Models { get; set; } = new();
         public string CurrentTask { get; set; } = "";
         public int TargetSeconds { get; set; } = 1500;
         public double WindowLeft { get; set; } = -1;

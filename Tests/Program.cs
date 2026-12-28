@@ -92,6 +92,8 @@ foreach (int step in new[] { 137, 200, 2017, 37919, 188000, 5000000 })
     }
     Check(variable.Finished && variable.Remaining == TimeSpan.Zero, $"Tick-Abstand {step} ms");
 }
+await PlanningTests.Run(Check);
+WindowsCredentials.Run(Check);
 Console.WriteLine($"{checks} Prüfungen erfolgreich.");
 
 sealed class FakeClock : TimeProvider

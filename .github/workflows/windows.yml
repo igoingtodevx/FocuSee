@@ -1,0 +1,28 @@
+name: Windows
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  verify:
+    runs-on: windows-latest
+    timeout-minutes: 12
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - uses: actions/setup-dotnet@v5
+        with:
+          dotnet-version: 8.0.x
+      - name: Test timing, parsing and offline provider contracts
+        run: dotnet run --project Tests -c Release
+      - name: Publish self-contained executable
+        run: dotnet publish AdhdFocusOverlay -c Release -r win-x64 --self-contained true -p:DebugType=None -p:DebugSymbols=false -o publish
+      - name: Smoke test the packaged Windows UI
+        shell: powershell
+        run: ./Tests/WindowsSmoke.ps1

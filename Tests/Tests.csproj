@@ -7,5 +7,6 @@
   </PropertyGroup>
   <ItemGroup>
     <Compile Include="../AdhdFocusOverlay/Core/*.cs" />
+    <Compile Include="../AdhdFocusOverlay/CredentialStore.cs" />
   </ItemGroup>
 </Project>

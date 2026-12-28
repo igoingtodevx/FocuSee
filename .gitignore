@@ -5,3 +5,11 @@ publish-focusee/
 .vs/
 *.user
 *.suo
+
+# Local configuration and packaging output
+.env
+.env.*
+settings.json
+*.pfx
+*.p12
+artifacts/
